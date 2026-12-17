@@ -1,0 +1,54 @@
+# Python virtual environment
+.venv/
+venv/
+
+# Python cache
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Environment variables and credentials
+.env
+.env.*
+!.env.example
+secrets/
+credentials/
+*.pem
+*.key
+*.pfx
+
+# n8n runtime data
+n8n-data/
+
+# Database backups
+backups/
+*.dump
+*.backup
+*.sqlite
+*.sqlite3
+
+# Runtime files
+logs/
+*.log
+temp/
+tmp/
+runtime/
+
+# JavaScript dependencies
+node_modules/
+dist/
+build/
+
+# IDE and operating system files
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+
+# Local configuration
+config/*.local.*
+config/*.secret.*
+
+/projects/

@@ -1,0 +1,127 @@
+{
+    "additionalProperties": false,
+    "properties": {
+        "schema_version": {
+            "const": "1.0",
+            "title": "Schema Version",
+            "type": "string"
+        },
+        "message_id": {
+            "format": "uuid",
+            "title": "Message Id",
+            "type": "string"
+        },
+        "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+        },
+        "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+        },
+        "parent_task_id": {
+            "anyOf": [
+                {
+                    "format": "uuid",
+                    "type": "string"
+                },
+                {
+                    "type": "null"
+                }
+            ],
+            "title": "Parent Task Id"
+        },
+        "correlation_id": {
+            "format": "uuid",
+            "title": "Correlation Id",
+            "type": "string"
+        },
+        "execution_id": {
+            "format": "uuid",
+            "title": "Execution Id",
+            "type": "string"
+        },
+        "lease_epoch": {
+            "minimum": 1,
+            "title": "Lease Epoch",
+            "type": "integer"
+        },
+        "sender": {
+            "maxLength": 50,
+            "minLength": 1,
+            "title": "Sender",
+            "type": "string"
+        },
+        "recipient": {
+            "maxLength": 50,
+            "minLength": 1,
+            "title": "Recipient",
+            "type": "string"
+        },
+        "attempt": {
+            "minimum": 1,
+            "title": "Attempt",
+            "type": "integer"
+        },
+        "message_type": {
+            "const": "TASK_ASSIGNMENT",
+            "title": "Message Type",
+            "type": "string"
+        },
+        "instruction": {
+            "minLength": 1,
+            "title": "Instruction",
+            "type": "string"
+        },
+        "priority": {
+            "maximum": 5,
+            "minimum": 1,
+            "title": "Priority",
+            "type": "integer"
+        },
+        "context_refs": {
+            "items": {
+                "type": "string"
+            },
+            "title": "Context Refs",
+            "type": "array"
+        },
+        "dependencies": {
+            "items": {
+                "format": "uuid",
+                "type": "string"
+            },
+            "title": "Dependencies",
+            "type": "array"
+        },
+        "idempotency_key": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+        }
+    },
+    "required": [
+        "schema_version",
+        "message_id",
+        "project_id",
+        "task_id",
+        "parent_task_id",
+        "correlation_id",
+        "execution_id",
+        "lease_epoch",
+        "sender",
+        "recipient",
+        "attempt",
+        "message_type",
+        "instruction",
+        "priority",
+        "context_refs",
+        "dependencies",
+        "idempotency_key"
+    ],
+    "title": "TaskAssignment",
+    "type": "object"
+}

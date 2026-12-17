@@ -1,0 +1,155 @@
+{
+    "$defs": {
+        "ErrorDetail": {
+            "additionalProperties": false,
+            "properties": {
+                "code": {
+                    "maxLength": 100,
+                    "minLength": 1,
+                    "title": "Code",
+                    "type": "string"
+                },
+                "message": {
+                    "minLength": 1,
+                    "title": "Message",
+                    "type": "string"
+                },
+                "retryable": {
+                    "title": "Retryable",
+                    "type": "boolean"
+                }
+            },
+            "required": [
+                "code",
+                "message",
+                "retryable"
+            ],
+            "title": "ErrorDetail",
+            "type": "object"
+        }
+    },
+    "additionalProperties": false,
+    "properties": {
+        "schema_version": {
+            "const": "1.0",
+            "title": "Schema Version",
+            "type": "string"
+        },
+        "message_id": {
+            "format": "uuid",
+            "title": "Message Id",
+            "type": "string"
+        },
+        "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+        },
+        "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+        },
+        "parent_task_id": {
+            "anyOf": [
+                {
+                    "format": "uuid",
+                    "type": "string"
+                },
+                {
+                    "type": "null"
+                }
+            ],
+            "title": "Parent Task Id"
+        },
+        "correlation_id": {
+            "format": "uuid",
+            "title": "Correlation Id",
+            "type": "string"
+        },
+        "execution_id": {
+            "format": "uuid",
+            "title": "Execution Id",
+            "type": "string"
+        },
+        "lease_epoch": {
+            "minimum": 1,
+            "title": "Lease Epoch",
+            "type": "integer"
+        },
+        "sender": {
+            "maxLength": 50,
+            "minLength": 1,
+            "title": "Sender",
+            "type": "string"
+        },
+        "recipient": {
+            "maxLength": 50,
+            "minLength": 1,
+            "title": "Recipient",
+            "type": "string"
+        },
+        "attempt": {
+            "minimum": 1,
+            "title": "Attempt",
+            "type": "integer"
+        },
+        "message_type": {
+            "const": "TASK_RESULT",
+            "title": "Message Type",
+            "type": "string"
+        },
+        "status": {
+            "enum": [
+                "SUCCESS",
+                "DELEGATION_REQUIRED",
+                "CLARIFICATION_REQUIRED",
+                "APPROVAL_REQUIRED",
+                "FAILED",
+                "BLOCKED"
+            ],
+            "title": "Status",
+            "type": "string"
+        },
+        "result": {
+            "additionalProperties": true,
+            "title": "Result",
+            "type": "object"
+        },
+        "artifacts": {
+            "items": {
+                "format": "uuid",
+                "type": "string"
+            },
+            "title": "Artifacts",
+            "type": "array"
+        },
+        "errors": {
+            "items": {
+                "$ref": "#/$defs/ErrorDetail"
+            },
+            "title": "Errors",
+            "type": "array"
+        }
+    },
+    "required": [
+        "schema_version",
+        "message_id",
+        "project_id",
+        "task_id",
+        "parent_task_id",
+        "correlation_id",
+        "execution_id",
+        "lease_epoch",
+        "sender",
+        "recipient",
+        "attempt",
+        "message_type",
+        "status",
+        "result",
+        "artifacts",
+        "errors"
+    ],
+    "title": "TaskResult",
+    "type": "object"
+}

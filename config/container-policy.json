@@ -1,0 +1,11 @@
+{
+    "cpus": 2,
+    "memory_mb": 2048,
+    "pids_limit": 128,
+    "network": "none",
+    "read_only": true,
+    "non_root": true,
+    "privileged": false,
+    "no_new_privileges": true,
+    "timeout_seconds": 300
+}

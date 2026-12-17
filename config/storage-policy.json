@@ -1,0 +1,32 @@
+{
+    "storage_root": "E:\\Agency-of-Agents\\projects",
+    "project_identifier": "UUID",
+    "directories": [
+        "repository",
+        "uploads",
+        "artifacts",
+        "docs",
+        "worktrees",
+        "tests",
+        "logs",
+        "temp"
+    ],
+    "project_warning_gb": 5,
+    "project_maximum_gb": 10,
+    "minimum_free_disk_percent": 15,
+    "maximum_upload_mb": 25,
+    "maximum_request_upload_mb": 50,
+    "maximum_files_per_request": 5,
+    "maximum_uploads_per_minute": 5,
+    "allowed_extensions": [
+        ".pdf",
+        ".docx",
+        ".txt",
+        ".md"
+    ],
+    "allow_cross_project_access": false,
+    "allow_path_traversal": false,
+    "allow_symbolic_links": false,
+    "separate_git_repository": true,
+    "artifact_checksum_algorithm": "SHA256"
+}
