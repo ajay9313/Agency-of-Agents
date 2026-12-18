@@ -21,7 +21,7 @@ def assignment():
         "recipient": "PM",
         "attempt": 1,
         "instruction": "Prepare project plan",
-        "priority": 3,
+        "priority": 50,
         "context_refs": [],
         "dependencies": [],
         "idempotency_key": str(uuid4())
@@ -61,6 +61,8 @@ def test_valid_result():
 @pytest.mark.parametrize("field,value", [
     ("schema_version", "9.0"),
     ("priority", 10),
+    ("priority", 26),
+    ("priority", 50.0),
     ("attempt", 0),
     ("lease_epoch", 0),
     ("sender", "FE"),

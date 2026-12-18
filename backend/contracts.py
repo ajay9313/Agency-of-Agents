@@ -36,7 +36,7 @@ class BaseMessage(BaseModel):
 class TaskAssignment(BaseMessage):
     message_type: Literal["TASK_ASSIGNMENT"]
     instruction: str = Field(min_length=1)
-    priority: int = Field(strict=True, ge=1, le=5)
+    priority: int = Field(strict=True, json_schema_extra={"enum": [25, 50, 75, 100]})
     context_refs: list[str]
     dependencies: list[UUID]
     idempotency_key: str = Field(
@@ -45,6 +45,9 @@ class TaskAssignment(BaseMessage):
 
     @model_validator(mode="after")
     def validate_assignment(self):
+        if self.priority not in (25, 50, 75, 100):
+            raise ValueError("Invalid priority")
+
         if self.sender != "WF-00":
             raise ValueError("Only WF-00 may assign tasks")
 

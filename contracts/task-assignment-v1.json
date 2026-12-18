@@ -76,8 +76,12 @@
             "type": "string"
         },
         "priority": {
-            "maximum": 5,
-            "minimum": 1,
+            "enum": [
+                25,
+                50,
+                75,
+                100
+            ],
             "title": "Priority",
             "type": "integer"
         },
