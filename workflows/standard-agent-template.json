@@ -1,0 +1,154 @@
+{
+  "name": "TEMPLATE - Standard Agent Workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -272,
+        -80
+      ],
+      "id": "488ae6aa-bd2a-4d29-a0c2-3159fc741dd1",
+      "name": "Receive Task Assignment"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\nfunction check(condition, message) {\n  if (!condition) {\n    throw new Error(\"INVALID_TASK_ASSIGNMENT: \" + message);\n  }\n}\n\ncheck(items.length === 1, \"Exactly one assignment is required\");\n\nconst data = items[0].json;\n\nconst requiredFields = [\n  \"schema_version\",\n  \"message_type\",\n  \"message_id\",\n  \"project_id\",\n  \"task_id\",\n  \"parent_task_id\",\n  \"correlation_id\",\n  \"execution_id\",\n  \"lease_epoch\",\n  \"sender\",\n  \"recipient\",\n  \"attempt\",\n  \"instruction\",\n  \"priority\",\n  \"context_refs\",\n  \"dependencies\",\n  \"idempotency_key\"\n];\n\nfor (const field of requiredFields) {\n  check(\n    Object.prototype.hasOwnProperty.call(data, field),\n    \"Missing field: \" + field\n  );\n}\n\nfor (const field of Object.keys(data)) {\n  check(\n    requiredFields.includes(field),\n    \"Unexpected field: \" + field\n  );\n}\n\nconst isUUID = value =>\n  typeof value === \"string\" &&\n  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);\n\ncheck(data.schema_version === \"1.0\", \"Invalid schema version\");\ncheck(data.message_type === \"TASK_ASSIGNMENT\", \"Invalid message type\");\n\nfor (const field of [\n  \"message_id\",\n  \"project_id\",\n  \"task_id\",\n  \"correlation_id\",\n  \"execution_id\"\n]) {\n  check(isUUID(data[field]), \"Invalid UUID: \" + field);\n}\n\ncheck(\n  data.parent_task_id === null || isUUID(data.parent_task_id),\n  \"Invalid parent task ID\"\n);\n\ncheck(\n  data.parent_task_id === null ||\n  data.parent_task_id.toLowerCase() !== data.task_id.toLowerCase(),\n  \"Task cannot be its own parent\"\n);\n\ncheck(\n  Number.isSafeInteger(data.lease_epoch) && data.lease_epoch >= 1,\n  \"Invalid lease epoch\"\n);\n\ncheck(\n  Number.isSafeInteger(data.attempt) && data.attempt >= 1,\n  \"Invalid execution attempt\"\n);\n\ncheck(data.sender === \"WF-00\", \"Invalid sender\");\n\ncheck(\n  typeof data.recipient === \"string\" &&\n  data.recipient.trim().length > 0 &&\n  data.recipient.length <= 50 &&\n  ![\"WF-00\", \"WF-13\"].includes(data.recipient),\n  \"Invalid recipient\"\n);\n\ncheck(\n  typeof data.instruction === \"string\" &&\n  data.instruction.trim().length > 0,\n  \"Invalid instruction\"\n);\n\ncheck(\n  Number.isInteger(data.priority) &&\n  data.priority >= 1 &&\n  data.priority <= 5,\n  \"Invalid priority\"\n);\n\ncheck(\n  Array.isArray(data.context_refs) &&\n  data.context_refs.every(value => typeof value === \"string\"),\n  \"Invalid context references\"\n);\n\ncheck(\n  Array.isArray(data.dependencies) &&\n  data.dependencies.every(isUUID),\n  \"Invalid dependencies\"\n);\n\nconst dependencies = data.dependencies.map(\n  value => value.toLowerCase()\n);\n\ncheck(\n  !dependencies.includes(data.task_id.toLowerCase()),\n  \"Self-dependency prohibited\"\n);\n\ncheck(\n  new Set(dependencies).size === dependencies.length,\n  \"Duplicate dependencies\"\n);\n\ncheck(\n  typeof data.idempotency_key === \"string\" &&\n  data.idempotency_key.length >= 1 &&\n  data.idempotency_key.length <= 255,\n  \"Invalid idempotency key\"\n);\n\nreturn [{ json: data }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -48,
+        -80
+      ],
+      "id": "944a79f9-8a6b-4e90-89c3-d0a269c754e7",
+      "name": "Validate Task Assignment"
+    },
+    {
+      "parameters": {
+        "jsCode": "const assignment = $input.first().json;\n\nconst groups = [\n  [\"WF-01\", \"PM\", 2],\n  [\"WF-02\", \"TL\", 2],\n  [\"WF-03\", \"SA\", 2],\n  [\"WF-04\", \"CS\", 2],\n  [\"WF-05\", \"FE\", 3],\n  [\"WF-06\", \"BE\", 3],\n  [\"WF-07\", \"MA\", 2],\n  [\"WF-08\", \"DO\", 2],\n  [\"WF-09\", \"DB\", 2],\n  [\"WF-10\", \"QA\", 2],\n  [\"WF-11\", \"SE\", 2],\n  [\"WF-12\", \"RC\", 2]\n];\n\nconst registry = new Map();\n\nfor (const [workflow, mainRole, specialists] of groups) {\n  registry.set(mainRole, {\n    workflow_code: workflow,\n    role_code: mainRole,\n    role_type: \"MAIN\",\n    parent_role_code: null\n  });\n\n  for (let i = 1; i <= specialists; i++) {\n    const roleCode =\n      mainRole + \"-\" + String(i).padStart(2, \"0\");\n\n    registry.set(roleCode, {\n      workflow_code: workflow,\n      role_code: roleCode,\n      role_type: \"SPECIALIST\",\n      parent_role_code: mainRole\n    });\n  }\n}\n\nconst role = registry.get(assignment.recipient);\n\nif (!role) {\n  throw new Error(\"UNKNOWN_AGENT_ROLE\");\n}\n\nreturn [{\n  json: {\n    assignment,\n    role,\n    registry_verified: false,\n    execution_allowed: false\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        176,
+        -80
+      ],
+      "id": "a4128a31-5cff-4db5-bc92-12ae0d611799",
+      "name": "Resolve Agent Role"
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $input.first().json;\n\nconst authorized =\n  data.registry_verified === true &&\n  data.execution_allowed === true;\n\nconst error = authorized\n  ? {\n      code: \"EXECUTION_NOT_IMPLEMENTED\",\n      message: \"Execution services are not connected\",\n      retryable: false\n    }\n  : {\n      code: \"EXECUTION_NOT_AUTHORIZED\",\n      message: \"Execution authorization is required\",\n      retryable: false\n    };\n\nreturn [{\n  json: {\n    ...data,\n    outcome: {\n      status: \"BLOCKED\",\n      result: {\n        summary: \"Task execution blocked\",\n        llm_called: false,\n        tools_called: false\n      },\n      artifacts: [],\n      errors: [error]\n    }\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        400,
+        -80
+      ],
+      "id": "3bd44061-0ea7-433e-93a4-6c33c5d9ddbf",
+      "name": "Execute Agent Task"
+    },
+    {
+      "parameters": {
+        "action": "generate",
+        "dataPropertyName": "result_message_id"
+      },
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        624,
+        -80
+      ],
+      "id": "985e8080-7147-4682-bdf5-d2f4c32f90ec",
+      "name": "Generate Result ID"
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $(\"Execute Agent Task\").first().json;\nconst assignment = data.assignment;\nconst outcome = data.outcome;\n\nconst messageId = $input.first().json.result_message_id;\n\nif (\n  typeof messageId !== \"string\" ||\n  !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(messageId) ||\n  messageId.toLowerCase() === assignment.message_id.toLowerCase()\n) {\n  throw new Error(\"INVALID_RESULT_MESSAGE_ID\");\n}\n\nreturn [{\n  json: {\n    schema_version: \"1.0\",\n    message_type: \"TASK_RESULT\",\n    message_id: messageId,\n    project_id: assignment.project_id,\n    task_id: assignment.task_id,\n    parent_task_id: assignment.parent_task_id,\n    correlation_id: assignment.correlation_id,\n    execution_id: assignment.execution_id,\n    lease_epoch: assignment.lease_epoch,\n    sender: data.role.role_code,\n    recipient: \"WF-00\",\n    attempt: assignment.attempt,\n    status: outcome.status,\n    result: outcome.result,\n    artifacts: outcome.artifacts,\n    errors: outcome.errors\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        848,
+        -80
+      ],
+      "id": "742c75b0-2291-47fb-a9b8-8be81e04ced2",
+      "name": "Format Task Result"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Receive Task Assignment": {
+      "main": [
+        [
+          {
+            "node": "Validate Task Assignment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Task Assignment": {
+      "main": [
+        [
+          {
+            "node": "Resolve Agent Role",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve Agent Role": {
+      "main": [
+        [
+          {
+            "node": "Execute Agent Task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute Agent Task": {
+      "main": [
+        [
+          {
+            "node": "Generate Result ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Result ID": {
+      "main": [
+        [
+          {
+            "node": "Format Task Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "b67e24f4-7291-4238-b4c0-45b8ce18145a",
+  "meta": {
+    "instanceId": "5bab07af8fc31c674083183f5e8a718b66c02174c0f3b5288162b9bad62d03fb"
+  },
+  "nodeGroups": [],
+  "id": "Ih0uAD4qyHTtuA3V",
+  "tags": []
+}
