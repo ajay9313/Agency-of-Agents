@@ -1,0 +1,447 @@
+{
+  "name": "WF-00 - Central Orchestrator",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "e0c0d374-fa9e-4911-86cb-733544df4aab",
+      "name": "Test Orchestrator"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT execution.poll_next_task() AS dispatch;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        224,
+        0
+      ],
+      "id": "4acb3d67-00b9-46c2-99e8-3d27dbaa3453",
+      "name": "Poll Task Queue"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 4
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.dispatch?.status ?? 'UNKNOWN' }}",
+                    "rightValue": "TASK_READY",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "0a811dfd-8715-4a7f-84b5-f7dd5866071e"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Task Ready"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 4
+                },
+                "conditions": [
+                  {
+                    "id": "393c619c-8973-41d5-9b1c-af134d3b4587",
+                    "leftValue": "={{ $json.dispatch?.status ?? 'UNKNOWN' }}",
+                    "rightValue": "DISPATCH_DISABLED",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Dispatch Disabled"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 4
+                },
+                "conditions": [
+                  {
+                    "id": "bfc04ade-ade8-4d12-a02f-e537bf5a2982",
+                    "leftValue": "={{ $json.dispatch?.status ?? 'UNKNOWN' }}",
+                    "rightValue": "NO_AGENT_SLOT",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "No Agent Slot"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 4
+                },
+                "conditions": [
+                  {
+                    "id": "9fa5899e-0d88-4db8-a00a-0b45517ae245",
+                    "leftValue": "={{ $json.dispatch?.status ?? 'UNKNOWN' }}",
+                    "rightValue": "NO_ELIGIBLE_TASK",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "No Eligible Task"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.5,
+      "position": [
+        448,
+        0
+      ],
+      "id": "9b314579-74cb-4faf-a719-e2bbef18a58b",
+      "name": "Route Dispatch Status"
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map(item => {\n    const reservation = item.json.reservation_result;\n\n    return {\n        json: {\n            status: reservation?.status ?? item.json.dispatch?.status,\n            ...(reservation ? { reason: reservation.reason } : {}),\n            task_reserved: false,\n            agent_called: false\n        }\n    };\n});"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1296,
+        16
+      ],
+      "id": "e1500600-d755-497f-9a4a-375b1803ced3",
+      "name": "Finish Without Dispatch"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT execution.reserve_polled_task(\n    $1::UUID,\n    $2::UUID,\n    $3::INTEGER,\n    $4::TEXT\n) AS reservation_result;",
+        "options": {
+          "queryReplacement": "={{ [\n    $json.dispatch.candidate.project_id,\n    $json.dispatch.candidate.task_id,\n    $json.dispatch.candidate.task_version,\n    String($execution.id)\n] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        736,
+        -192
+      ],
+      "id": "ac5f931e-6b5d-4888-8996-14b7ac794d79",
+      "name": "Reserve Agent and Resources"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 4
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.reservation_result?.status ?? 'UNKNOWN' }}",
+                    "rightValue": "TASK_RESERVED",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "7c77c98a-cc02-41b3-9f5a-607a072df021"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Task Reserved"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 4
+                },
+                "conditions": [
+                  {
+                    "id": "c2f051ba-5b03-49d0-824a-9f95cd89d3e5",
+                    "leftValue": "={{ $json.reservation_result?.status ?? 'UNKNOWN' }}",
+                    "rightValue": "RESERVATION_SKIPPED",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Reservation Skipped"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.5,
+      "position": [
+        960,
+        -192
+      ],
+      "id": "71eee35b-e731-4ecc-a2c9-5adf79bcb5ca",
+      "name": "Route Reservation Status"
+    },
+    {
+      "parameters": {
+        "errorMessage": "INVALID_ORCHESTRATOR_STATUS"
+      },
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        192
+      ],
+      "id": "792f7fc1-2307-4907-8148-ca1ad817ae7a",
+      "name": "Invalid Orchestrator Status"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT execution.prepare_task_assignment(\n    $1::UUID,\n    $2::BIGINT,\n    $3::TEXT\n) AS prepared_task;",
+        "options": {
+          "queryReplacement": "={{ [\n    $json.reservation_result.reservation.execution_id,\n    $json.reservation_result.reservation.lease_epoch,\n    String($execution.id)\n] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        1264,
+        -176
+      ],
+      "id": "0ab0cc54-a823-4568-b660-4028f43fb47e",
+      "name": "Prepare Task Assignment"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\nif (items.length !== 1) {\n    throw new Error('INVALID_ASSIGNMENT_COUNT');\n}\n\nconst prepared = items[0].json.prepared_task;\n\nconst reservation = $('Reserve Agent and Resources')\n    .first().json.reservation_result.reservation;\n\nconst candidate = $('Poll Task Queue')\n    .first().json.dispatch.candidate;\n\nif (!prepared?.assignment || !prepared.workflow_id) {\n    throw new Error('MISSING_PREPARED_ASSIGNMENT');\n}\n\nconst assignment = prepared.assignment;\n\nif (\n    assignment.schema_version !== '1.0' ||\n    assignment.message_type !== 'TASK_ASSIGNMENT' ||\n    assignment.sender !== 'WF-00'\n) {\n    throw new Error('INVALID_ASSIGNMENT_CONTRACT');\n}\n\nif (\n    assignment.project_id !== reservation.project_id ||\n    assignment.task_id !== reservation.task_id ||\n    assignment.execution_id !== reservation.execution_id ||\n    assignment.lease_epoch !== reservation.lease_epoch ||\n    assignment.attempt !== reservation.attempt ||\n    assignment.recipient !== reservation.role_code ||\n    assignment.task_id !== candidate.task_id\n) {\n    throw new Error('ASSIGNMENT_RESERVATION_MISMATCH');\n}\n\nif (\n    prepared.workflow_id !== candidate.n8n_workflow_id\n) {\n    throw new Error('AGENT_WORKFLOW_MISMATCH');\n}\n\nif (\n    typeof assignment.instruction !== 'string' ||\n    !assignment.instruction.trim() ||\n    ![25, 50, 75, 100].includes(assignment.priority) ||\n    !Array.isArray(assignment.context_refs) ||\n    !Array.isArray(assignment.dependencies)\n) {\n    throw new Error('INVALID_TASK_INSTRUCTIONS');\n}\n\nreturn [{ json: assignment }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1488,
+        -176
+      ],
+      "id": "6bab220d-1812-4e55-be0e-bb46a83d096a",
+      "name": "Validate Prepared Assignment"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "value": "={{ $('Prepare Task Assignment').first().json.prepared_task.workflow_id }}",
+          "mode": "id",
+          "cachedResultUrl": "/workflow/=%7B%7B%20$('Prepare%20Task%20Assignment').first().json.prepared_task.workflow_id%20%7D%7D"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": true
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.4,
+      "position": [
+        1712,
+        -176
+      ],
+      "id": "4b7c4549-a22b-474d-88bc-40315440e73d",
+      "name": "Execute Agent Workflow",
+      "alwaysOutputData": true
+    }
+  ],
+  "connections": {
+    "Test Orchestrator": {
+      "main": [
+        [
+          {
+            "node": "Poll Task Queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Poll Task Queue": {
+      "main": [
+        [
+          {
+            "node": "Route Dispatch Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Dispatch Status": {
+      "main": [
+        [
+          {
+            "node": "Reserve Agent and Resources",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Finish Without Dispatch",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Finish Without Dispatch",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Finish Without Dispatch",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Invalid Orchestrator Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reserve Agent and Resources": {
+      "main": [
+        [
+          {
+            "node": "Route Reservation Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Reservation Status": {
+      "main": [
+        [
+          {
+            "node": "Prepare Task Assignment",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Finish Without Dispatch",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Invalid Orchestrator Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Task Assignment": {
+      "main": [
+        [
+          {
+            "node": "Validate Prepared Assignment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Prepared Assignment": {
+      "main": [
+        [
+          {
+            "node": "Execute Agent Workflow",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "active": false,
+  "pinData": {}
+}
