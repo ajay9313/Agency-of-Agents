@@ -315,6 +315,83 @@
       "id": "4b7c4549-a22b-474d-88bc-40315440e73d",
       "name": "Execute Agent Workflow",
       "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\nif (items.length !== 1) {\n    throw new Error('INVALID_AGENT_RESULT_COUNT');\n}\n\nconst result = items[0].json;\n\nconst assignment = $('Validate Prepared Assignment')\n    .first().json;\n\nconst allowedFields = [\n    'schema_version',\n    'message_type',\n    'message_id',\n    'project_id',\n    'task_id',\n    'parent_task_id',\n    'correlation_id',\n    'execution_id',\n    'lease_epoch',\n    'sender',\n    'recipient',\n    'attempt',\n    'status',\n    'result',\n    'artifacts',\n    'errors'\n];\n\nconst allowedStatuses = [\n    'SUCCESS',\n    'DELEGATION_REQUIRED',\n    'CLARIFICATION_REQUIRED',\n    'APPROVAL_REQUIRED',\n    'FAILED',\n    'BLOCKED'\n];\n\nconst isUUID = value =>\n    typeof value === 'string' &&\n    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);\n\nconst isObject = value =>\n    value !== null &&\n    typeof value === 'object' &&\n    !Array.isArray(value);\n\nif (\n    Object.keys(result).length !== allowedFields.length ||\n    !allowedFields.every(key =>\n        Object.prototype.hasOwnProperty.call(result, key)\n    )\n) {\n    throw new Error('INVALID_RESULT_FIELDS');\n}\n\nif (\n    result.schema_version !== '1.0' ||\n    result.message_type !== 'TASK_RESULT' ||\n    !isUUID(result.message_id) ||\n    result.message_id === assignment.message_id ||\n    !allowedStatuses.includes(result.status)\n) {\n    throw new Error('INVALID_RESULT_CONTRACT');\n}\n\nif (\n    result.project_id !== assignment.project_id ||\n    result.task_id !== assignment.task_id ||\n    result.parent_task_id !== assignment.parent_task_id ||\n    result.correlation_id !== assignment.correlation_id ||\n    result.execution_id !== assignment.execution_id ||\n    result.lease_epoch !== assignment.lease_epoch ||\n    result.attempt !== assignment.attempt ||\n    result.sender !== assignment.recipient ||\n    result.recipient !== 'WF-00'\n) {\n    throw new Error('RESULT_ASSIGNMENT_MISMATCH');\n}\n\nif (\n    !isObject(result.result) ||\n    !Array.isArray(result.artifacts) ||\n    !result.artifacts.every(isUUID) ||\n    !Array.isArray(result.errors)\n) {\n    throw new Error('INVALID_RESULT_CONTENT');\n}\n\nfor (const error of result.errors) {\n    if (\n        !isObject(error) ||\n        Object.keys(error).length !== 3 ||\n        typeof error.code !== 'string' ||\n        !error.code.length ||\n        error.code.length > 100 ||\n        typeof error.message !== 'string' ||\n        !error.message.length ||\n        typeof error.retryable !== 'boolean'\n    ) {\n        throw new Error('INVALID_ERROR_DETAILS');\n    }\n}\n\nif (result.status === 'FAILED' && !result.errors.length) {\n    throw new Error('MISSING_FAILURE_DETAILS');\n}\n\nif (result.status === 'SUCCESS' && result.errors.length) {\n    throw new Error('SUCCESS_RESULT_CONTAINS_ERRORS');\n}\n\nreturn [{ json: result }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1936,
+        -176
+      ],
+      "id": "919a4d5b-b363-4e01-afd6-731a6d8af382",
+      "name": "Validate Agent Result"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT execution.store_task_result(\n    $1::UUID,\n    $2::BIGINT,\n    $3::TEXT,\n    $4::JSONB\n) AS stored_result;",
+        "options": {
+          "queryReplacement": "={{ [\n    $json.execution_id,\n    $json.lease_epoch,\n    String($execution.id),\n    JSON.stringify($json)\n] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        2144,
+        -176
+      ],
+      "id": "0b55cf0b-e79b-49d8-b598-306092cabe93",
+      "name": "Store Agent Result"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT execution.process_task_result(\n    $1::UUID,\n    $2::BIGINT,\n    $3::TEXT\n) AS processed_result;",
+        "options": {
+          "queryReplacement": "={{ [\n    $json.stored_result.execution_id,\n    $('Validate Agent Result').first().json.lease_epoch,\n    String($execution.id)\n] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        2368,
+        -176
+      ],
+      "id": "ea653a06-d2ce-4008-9b1a-480953aa49a4",
+      "name": "Process Agent Result"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT execution.try_release_task_resources(\n    $1::UUID,\n    $2::BIGINT,\n    $3::TEXT\n) AS release_result;",
+        "options": {
+          "queryReplacement": "={{ [\n    $json.processed_result.execution_id,\n    $('Validate Agent Result').first().json.lease_epoch,\n    String($execution.id)\n] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        2592,
+        -176
+      ],
+      "id": "5024fc3a-7d6a-4773-88f6-173795bc254f",
+      "name": "Release Agent Resources"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\nif (items.length !== 1) {\n    throw new Error('INVALID_RELEASE_RESULT_COUNT');\n}\n\nconst release = items[0].json.release_result;\n\nconst processed = $('Process Agent Result')\n    .first().json.processed_result;\n\nif (\n    !release ||\n    !processed ||\n    release.execution_id !== processed.execution_id ||\n    release.task_id !== processed.task_id\n) {\n    throw new Error('INVALID_EXECUTION_SUMMARY');\n}\n\nconst allowedStatuses = [\n    'RESOURCES_RELEASED',\n    'RESOURCES_ALREADY_RELEASED',\n    'RELEASE_VERIFICATION_REQUIRED'\n];\n\nif (!allowedStatuses.includes(release.status)) {\n    throw new Error('INVALID_RESOURCE_RELEASE_STATUS');\n}\n\nconst released = [\n    'RESOURCES_RELEASED',\n    'RESOURCES_ALREADY_RELEASED'\n].includes(release.status);\n\nreturn [{\n    json: {\n        status: released\n            ? 'DISPATCH_FINISHED'\n            : 'AWAITING_RESOURCE_VERIFICATION',\n        execution_id: processed.execution_id,\n        task_id: processed.task_id,\n        agent_called: true,\n        result_status: processed.result_status,\n        task_status: processed.task_status,\n        resources_released: released,\n        release_status: release.status,\n        waiting_reason: release.reason\n    }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2816,
+        -176
+      ],
+      "id": "fa9a2716-4619-4024-8a5f-6fceab676b2d",
+      "name": "Finish Dispatch"
     }
   ],
   "connections": {
@@ -431,6 +508,61 @@
         [
           {
             "node": "Execute Agent Workflow",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute Agent Workflow": {
+      "main": [
+        [
+          {
+            "node": "Validate Agent Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Agent Result": {
+      "main": [
+        [
+          {
+            "node": "Store Agent Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Store Agent Result": {
+      "main": [
+        [
+          {
+            "node": "Process Agent Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process Agent Result": {
+      "main": [
+        [
+          {
+            "node": "Release Agent Resources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Release Agent Resources": {
+      "main": [
+        [
+          {
+            "node": "Finish Dispatch",
             "type": "main",
             "index": 0
           }
