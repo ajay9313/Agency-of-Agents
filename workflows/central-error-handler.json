@@ -1,0 +1,330 @@
+{
+  "name": "WF-13 - Central Error Handler",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "da5703ea-5efa-4f9d-a04a-f1388dccd1b0",
+      "name": "Receive Workflow Error"
+    },
+    {
+      "parameters": {
+        "jsCode": "const event = $input.first().json;\n\nconst workflowId = String(event.workflow?.id ?? '');\nconst executionId = String(event.execution?.id ?? '');\n\nconst validId = /^[A-Za-z0-9_-]{1,100}$/;\n\nif (!validId.test(workflowId)) {\n    throw new Error('INVALID_SOURCE_WORKFLOW_ID');\n}\n\nif (executionId && !validId.test(executionId)) {\n    throw new Error('INVALID_SOURCE_EXECUTION_ID');\n}\n\nconst nodeName = String(\n    event.execution?.lastNodeExecuted ??\n    event.trigger?.error?.node?.name ??\n    'UNKNOWN_NODE'\n);\n\nreturn [{\n    json: {\n        workflow_id: workflowId,\n        source_execution_id: executionId,\n        event_kind: event.trigger\n            ? 'TRIGGER_ERROR'\n            : 'EXECUTION_ERROR',\n        last_node: /^[A-Za-z0-9 _-]{1,100}$/.test(nodeName)\n            ? nodeName\n            : 'UNKNOWN_NODE'\n    }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "id": "56140ba2-fa3f-480c-a0b5-fcac2f7622a9",
+      "name": "Normalize Workflow Error"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT observability.record_workflow_error(\n    $1::TEXT,\n    NULLIF($2::TEXT, ''),\n    $3::TEXT,\n    $4::TEXT,\n    $5::TEXT\n) AS error_record;",
+        "options": {
+          "queryReplacement": "={{ [\n    $json.workflow_id,\n    $json.source_execution_id,\n    String($execution.id),\n    $json.event_kind,\n    $json.last_node\n] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        448,
+        0
+      ],
+      "id": "a706789b-fc4d-4766-92a4-14d13707530b",
+      "name": "Record Workflow Error"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "seconds"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        192
+      ],
+      "id": "84b69577-d886-469e-aa90-766ef48509f8",
+      "name": "Monitor Execution Leases"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT execution.sweep_expired_leases() AS watchdog;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        224,
+        192
+      ],
+      "id": "a24b315b-c6e8-4373-868d-2a2dbd36cb7d",
+      "name": "Detect Expired Executions"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT execution.enqueue_authorized_retries() AS retry_check;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        448,
+        192
+      ],
+      "id": "e44dab80-b217-4f87-9f23-41de29df0a50",
+      "name": "Requeue Authorized Retries"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT execution.find_verifiable_test_attempt() AS candidate;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        672,
+        192
+      ],
+      "id": "61dfa0c6-fb9a-404a-9245-33fa98d8968a",
+      "name": "Find Test Verification Candidate"
+    },
+    {
+      "parameters": {
+        "jsCode": "const candidate = $input.first().json.candidate;\n\nif (candidate === null) {\n  return [];\n}\n\nconst validId = /^[A-Za-z0-9_-]{1,100}$/;\nconst validUUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;\n\nif (\n  !candidate ||\n  !validUUID.test(String(candidate.execution_id)) ||\n  !Number.isSafeInteger(Number(candidate.lease_epoch)) ||\n  Number(candidate.lease_epoch) < 1 ||\n  !validId.test(String(candidate.agent_execution_id)) ||\n  !validId.test(String(candidate.agent_workflow_id)) ||\n  !validId.test(String(candidate.parent_execution_id)) ||\n  !validId.test(String(candidate.parent_workflow_id))\n) {\n  throw new Error('INVALID_VERIFICATION_CANDIDATE');\n}\n\nreturn [{ json: candidate }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        192
+      ],
+      "id": "03cc767d-6e78-434b-859a-e4614728a5ef",
+      "name": "Require Verification Candidate"
+    },
+    {
+      "parameters": {
+        "url": "={{ 'http://127.0.0.1:5679/api/v1/executions/' + encodeURIComponent($json.agent_execution_id) + '?includeData=false' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 10000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1088,
+        192
+      ],
+      "id": "e6ffa15a-77b7-410a-8344-b6e2f5f4efac",
+      "name": "Read Agent Execution Status",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "url": "={{ 'http://127.0.0.1:5679/api/v1/executions/' + encodeURIComponent($('Require Verification Candidate').first().json.parent_execution_id) + '?includeData=false' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 10000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1312,
+        192
+      ],
+      "id": "33df440f-57f3-412c-a921-5682ce396559",
+      "name": "Read Parent Execution Status",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const candidate = $('Require Verification Candidate').first().json;\nconst agent = $('Read Agent Execution Status').first().json;\nconst parent = $input.first().json;\n\nif (agent.error || parent.error) {\n  throw new Error('EXECUTION_VERIFICATION_API_FAILED');\n}\n\nfunction verify(execution, expectedId, expectedWorkflow) {\n  if (\n    String(execution.id) !== String(expectedId) ||\n    String(execution.workflowId) !== String(expectedWorkflow)\n  ) {\n    throw new Error('EXECUTION_IDENTITY_MISMATCH');\n  }\n\n  return (\n    execution.status === 'success' &&\n    execution.finished === true &&\n    typeof execution.stoppedAt === 'string' &&\n    Number.isFinite(Date.parse(execution.stoppedAt))\n  );\n}\n\nconst agentVerified = verify(\n  agent,\n  candidate.agent_execution_id,\n  candidate.agent_workflow_id\n);\n\nconst parentVerified = verify(\n  parent,\n  candidate.parent_execution_id,\n  candidate.parent_workflow_id\n);\n\nif (!agentVerified || !parentVerified) {\n  return [];\n}\n\nfunction confirmation(execution) {\n  return {\n    id: String(execution.id),\n    workflowId: String(execution.workflowId),\n    status: execution.status,\n    finished: execution.finished,\n    stoppedAt: execution.stoppedAt\n  };\n}\n\nreturn [{\n  json: {\n    execution_id: candidate.execution_id,\n    lease_epoch: candidate.lease_epoch,\n    agent_confirmation: confirmation(agent),\n    parent_confirmation: confirmation(parent)\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1536,
+        192
+      ],
+      "id": "83de534a-42da-4f19-bb65-fd9fdf04f6d9",
+      "name": "Validate Execution Completion",
+      "alwaysOutputData": false
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT execution.finalize_verified_test(\n    $1::UUID,\n    $2::BIGINT,\n    $3::JSONB,\n    $4::JSONB\n) AS verification;",
+        "options": {
+          "queryReplacement": "={{ [\n  $json.execution_id,\n  $json.lease_epoch,\n  JSON.stringify($json.agent_confirmation),\n  JSON.stringify($json.parent_confirmation)\n] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        1760,
+        192
+      ],
+      "id": "25d24869-3e90-45be-8196-3f3321c4942e",
+      "name": "Finalize Verified Test"
+    }
+  ],
+  "connections": {
+    "Receive Workflow Error": {
+      "main": [
+        [
+          {
+            "node": "Normalize Workflow Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Workflow Error": {
+      "main": [
+        [
+          {
+            "node": "Record Workflow Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monitor Execution Leases": {
+      "main": [
+        [
+          {
+            "node": "Detect Expired Executions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Detect Expired Executions": {
+      "main": [
+        [
+          {
+            "node": "Requeue Authorized Retries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Requeue Authorized Retries": {
+      "main": [
+        [
+          {
+            "node": "Find Test Verification Candidate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Test Verification Candidate": {
+      "main": [
+        [
+          {
+            "node": "Require Verification Candidate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Require Verification Candidate": {
+      "main": [
+        [
+          {
+            "node": "Read Agent Execution Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Agent Execution Status": {
+      "main": [
+        [
+          {
+            "node": "Read Parent Execution Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Parent Execution Status": {
+      "main": [
+        [
+          {
+            "node": "Validate Execution Completion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Execution Completion": {
+      "main": [
+        [
+          {
+            "node": "Finalize Verified Test",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "active": false,
+  "pinData": {}
+}

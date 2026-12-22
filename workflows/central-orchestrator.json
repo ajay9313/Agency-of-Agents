@@ -6,8 +6,8 @@
       "type": "n8n-nodes-base.manualTrigger",
       "typeVersion": 1,
       "position": [
-        0,
-        0
+        -96,
+        -160
       ],
       "id": "e0c0d374-fa9e-4911-86cb-733544df4aab",
       "name": "Test Orchestrator"
@@ -152,8 +152,8 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1296,
-        16
+        1152,
+        32
       ],
       "id": "e1500600-d755-497f-9a4a-375b1803ced3",
       "name": "Finish Without Dispatch"
@@ -250,8 +250,8 @@
       "type": "n8n-nodes-base.stopAndError",
       "typeVersion": 1,
       "position": [
-        1120,
-        192
+        1136,
+        224
       ],
       "id": "792f7fc1-2307-4907-8148-ca1ad817ae7a",
       "name": "Invalid Orchestrator Status"
@@ -392,6 +392,25 @@
       ],
       "id": "fa9a2716-4619-4024-8a5f-6fceab676b2d",
       "name": "Finish Dispatch"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "seconds"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        -96,
+        128
+      ],
+      "id": "147971c3-7f55-4594-abba-04a4abf70281",
+      "name": "Poll Task Queue Automatically"
     }
   ],
   "connections": {
@@ -568,11 +587,29 @@
           }
         ]
       ]
+    },
+    "Poll Task Queue Automatically": {
+      "main": [
+        [
+          {
+            "node": "Poll Task Queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "settings": {
     "executionOrder": "v1",
-    "binaryMode": "separate"
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "executionTimeout": -1
   },
   "active": false,
   "pinData": {}
