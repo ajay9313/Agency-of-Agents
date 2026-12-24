@@ -311,3 +311,65 @@ def test_wave2_invariants_reject_violations():
             },
         )
     assert exc.value.code == "FAILED_VERDICT_REQUIRES_DEFECTS"
+
+
+def test_wave2_fe_be_code_files_validation():
+    parsed_be = validate_wave2_output(
+        "BE-02",
+        {
+            "result_status": "SUCCESS",
+            "summary": "Implemented todo helper module.",
+            "domain_rules": [],
+            "failure_handling": [],
+            "planned_artifacts": [],
+            "code_files": [
+                {
+                    "relative_path": "todo_core.py",
+                    "content": "def add_item(items, title):\n    items.append(title)\n    return items\n",
+                    "purpose": "Core todo helper functions",
+                }
+            ],
+        },
+    )
+    assert len(parsed_be.code_files) == 1
+    assert parsed_be.code_files[0].relative_path == "todo_core.py"
+
+    parsed_fe = validate_wave2_output(
+        "FE-01",
+        {
+            "result_status": "SUCCESS",
+            "summary": "Created todo widget markup.",
+            "components": [],
+            "accessibility_notes": [],
+            "planned_artifacts": [],
+            "code_files": [
+                {
+                    "relative_path": "frontend/todo_widget.html",
+                    "content": "<section id=\"todo-app\"><h1>Todos</h1></section>\n",
+                    "purpose": "Lightweight HTML todo widget",
+                }
+            ],
+        },
+    )
+    assert len(parsed_fe.code_files) == 1
+
+    for bad_path in ("../escape.py", "/abs/path.py", "sub\\win.py", "C:drive.py"):
+        with pytest.raises(AgentOutputValidationError, match="INVALID_CODE_FILE_PATH"):
+            validate_wave2_output(
+                "BE",
+                {
+                    "result_status": "SUCCESS",
+                    "backend_summary": "Attempted unsafe code file path.",
+                    "implementation_steps": [],
+                    "planned_artifacts": [],
+                    "code_files": [
+                        {
+                            "relative_path": bad_path,
+                            "content": "print('nope')\n",
+                            "purpose": "Invalid path test",
+                        }
+                    ],
+                    "delegations": [],
+                    "risks": [],
+                },
+            )

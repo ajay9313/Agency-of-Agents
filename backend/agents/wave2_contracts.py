@@ -104,6 +104,14 @@ class DefectItem(BaseModel):
     repro_hint: str = Field(min_length=3, max_length=300)
 
 
+class GeneratedCodeFile(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    relative_path: str = Field(min_length=3, max_length=160)
+    content: str = Field(min_length=1, max_length=8000)
+    purpose: str = Field(min_length=3, max_length=200)
+
+
 # ---------- WF-05: Frontend + Specialists ----------
 
 
@@ -114,6 +122,7 @@ class FEOutput(BaseModel):
     frontend_summary: str = Field(min_length=5, max_length=800)
     ui_changes: list[str] = Field(default_factory=list, max_length=10)
     planned_artifacts: list[PlannedArtifact] = Field(default_factory=list, max_length=8)
+    code_files: list[GeneratedCodeFile] = Field(default_factory=list, max_length=4)
     delegations: list[DelegationItem] = Field(default_factory=list, max_length=8)
     risks: list[str] = Field(default_factory=list, max_length=8)
 
@@ -126,6 +135,7 @@ class FEUIComponentsOutput(BaseModel):
     components: list[UIComponentItem] = Field(default_factory=list, max_length=10)
     accessibility_notes: list[str] = Field(default_factory=list, max_length=8)
     planned_artifacts: list[PlannedArtifact] = Field(default_factory=list, max_length=8)
+    code_files: list[GeneratedCodeFile] = Field(default_factory=list, max_length=4)
 
 
 class FEClientLogicOutput(BaseModel):
@@ -136,6 +146,7 @@ class FEClientLogicOutput(BaseModel):
     state_flows: list[StateFlowItem] = Field(default_factory=list, max_length=10)
     validation_rules: list[str] = Field(default_factory=list, max_length=10)
     edge_cases: list[str] = Field(default_factory=list, max_length=8)
+    code_files: list[GeneratedCodeFile] = Field(default_factory=list, max_length=4)
 
 
 class FEApiIntegrationOutput(BaseModel):
@@ -146,6 +157,7 @@ class FEApiIntegrationOutput(BaseModel):
     endpoints: list[ApiBindingItem] = Field(default_factory=list, max_length=10)
     error_handling: list[str] = Field(default_factory=list, max_length=8)
     caching_notes: list[str] = Field(default_factory=list, max_length=6)
+    code_files: list[GeneratedCodeFile] = Field(default_factory=list, max_length=4)
 
 
 # ---------- WF-06: Backend + Specialists ----------
@@ -158,6 +170,7 @@ class BEOutput(BaseModel):
     backend_summary: str = Field(min_length=5, max_length=800)
     implementation_steps: list[str] = Field(default_factory=list, max_length=10)
     planned_artifacts: list[PlannedArtifact] = Field(default_factory=list, max_length=8)
+    code_files: list[GeneratedCodeFile] = Field(default_factory=list, max_length=4)
     delegations: list[DelegationItem] = Field(default_factory=list, max_length=8)
     risks: list[str] = Field(default_factory=list, max_length=8)
 
@@ -170,6 +183,7 @@ class BEApiDevOutput(BaseModel):
     endpoints: list[EndpointSpecItem] = Field(default_factory=list, max_length=10)
     auth_requirements: list[str] = Field(default_factory=list, max_length=8)
     planned_artifacts: list[PlannedArtifact] = Field(default_factory=list, max_length=8)
+    code_files: list[GeneratedCodeFile] = Field(default_factory=list, max_length=4)
 
 
 class BEBusinessLogicOutput(BaseModel):
@@ -180,6 +194,7 @@ class BEBusinessLogicOutput(BaseModel):
     domain_rules: list[DomainRuleItem] = Field(default_factory=list, max_length=10)
     failure_handling: list[str] = Field(default_factory=list, max_length=8)
     planned_artifacts: list[PlannedArtifact] = Field(default_factory=list, max_length=8)
+    code_files: list[GeneratedCodeFile] = Field(default_factory=list, max_length=4)
 
 
 class BEDataAccessOutput(BaseModel):
@@ -190,6 +205,7 @@ class BEDataAccessOutput(BaseModel):
     queries: list[DataAccessItem] = Field(default_factory=list, max_length=10)
     transaction_boundaries: list[str] = Field(default_factory=list, max_length=8)
     planned_artifacts: list[PlannedArtifact] = Field(default_factory=list, max_length=8)
+    code_files: list[GeneratedCodeFile] = Field(default_factory=list, max_length=4)
 
 
 # ---------- WF-09: DBA + Specialists ----------
@@ -280,7 +296,7 @@ WAVE2_AGENT_DEFINITIONS: dict[str, AgentRoleDefinition] = {
             "You are the Frontend Lead (FE). Plan user interface changes, component boundaries, "
             "and client integration cleanly. Delegate only to FE-01, FE-02, FE-03, BE, or QA when needed. "
             "Use DELEGATION_REQUIRED when creating delegations. If result_status is SUCCESS, leave delegations as []. "
-            "Return only valid JSON."
+            "When the task asks to write or generate source code, populate code_files with clean relative paths (no leading slash or ..) and complete runnable file contents; otherwise leave code_files as []. Return only valid JSON."
         ),
         user_prompt_template=_USER_TMPL,
     ),
@@ -298,7 +314,7 @@ WAVE2_AGENT_DEFINITIONS: dict[str, AgentRoleDefinition] = {
         system_prompt=(
             "You are FE-01 (UI and Components Specialist) reporting to FE. "
             "Define reusable UI components, concise prop contracts, and accessibility notes. "
-            "Do not delegate tasks. Return only valid JSON."
+            "Do not delegate tasks. When the task asks to write or generate source code, populate code_files with clean relative paths (no leading slash or ..) and complete runnable file contents; otherwise leave code_files as []. Return only valid JSON."
         ),
         user_prompt_template=_USER_TMPL,
     ),
@@ -316,7 +332,7 @@ WAVE2_AGENT_DEFINITIONS: dict[str, AgentRoleDefinition] = {
         system_prompt=(
             "You are FE-02 (Client Logic Specialist) reporting to FE. "
             "Specify client state transitions, form/input validation rules, and key edge cases. "
-            "Do not delegate tasks. Return only valid JSON."
+            "Do not delegate tasks. When the task asks to write or generate source code, populate code_files with clean relative paths (no leading slash or ..) and complete runnable file contents; otherwise leave code_files as []. Return only valid JSON."
         ),
         user_prompt_template=_USER_TMPL,
     ),
@@ -334,7 +350,7 @@ WAVE2_AGENT_DEFINITIONS: dict[str, AgentRoleDefinition] = {
         system_prompt=(
             "You are FE-03 (API Integration Specialist) reporting to FE. "
             "Map client-to-API endpoints, error handling strategies, and caching notes. "
-            "Do not delegate tasks. Return only valid JSON."
+            "Do not delegate tasks. When the task asks to write or generate source code, populate code_files with clean relative paths (no leading slash or ..) and complete runnable file contents; otherwise leave code_files as []. Return only valid JSON."
         ),
         user_prompt_template=_USER_TMPL,
     ),
@@ -354,7 +370,7 @@ WAVE2_AGENT_DEFINITIONS: dict[str, AgentRoleDefinition] = {
             "You are the Backend Lead (BE). Design reliable server-side implementation steps, "
             "data handling, and service boundaries. Delegate only to BE-01, BE-02, BE-03, DB, QA, or SE when needed. "
             "Use DELEGATION_REQUIRED when creating delegations. If result_status is SUCCESS, leave delegations as []. "
-            "Return only valid JSON."
+            "When the task asks to write or generate source code, populate code_files with clean relative paths (no leading slash or ..) and complete runnable file contents; otherwise leave code_files as []. Return only valid JSON."
         ),
         user_prompt_template=_USER_TMPL,
     ),
@@ -372,7 +388,7 @@ WAVE2_AGENT_DEFINITIONS: dict[str, AgentRoleDefinition] = {
         system_prompt=(
             "You are BE-01 (API Development Specialist) reporting to BE. "
             "Define HTTP endpoint contracts, status codes, and authentication requirements concisely. "
-            "Do not delegate tasks. Return only valid JSON."
+            "Do not delegate tasks. When the task asks to write or generate source code, populate code_files with clean relative paths (no leading slash or ..) and complete runnable file contents; otherwise leave code_files as []. Return only valid JSON."
         ),
         user_prompt_template=_USER_TMPL,
     ),
@@ -390,7 +406,7 @@ WAVE2_AGENT_DEFINITIONS: dict[str, AgentRoleDefinition] = {
         system_prompt=(
             "You are BE-02 (Business Logic Specialist) reporting to BE. "
             "Specify core domain rules, invariants, and deterministic failure handling. "
-            "Do not delegate tasks. Return only valid JSON."
+            "Do not delegate tasks. When the task asks to write or generate source code, populate code_files with clean relative paths (no leading slash or ..) and complete runnable file contents; otherwise leave code_files as []. Return only valid JSON."
         ),
         user_prompt_template=_USER_TMPL,
     ),
@@ -408,7 +424,7 @@ WAVE2_AGENT_DEFINITIONS: dict[str, AgentRoleDefinition] = {
         system_prompt=(
             "You are BE-03 (Data Access Specialist) reporting to BE. "
             "Define repository/query operations and transaction boundaries cleanly. "
-            "Do not delegate tasks. Return only valid JSON."
+            "Do not delegate tasks. When the task asks to write or generate source code, populate code_files with clean relative paths (no leading slash or ..) and complete runnable file contents; otherwise leave code_files as []. Return only valid JSON."
         ),
         user_prompt_template=_USER_TMPL,
     ),
@@ -576,5 +592,18 @@ def validate_wave2_output(role_code: str, payload: Any) -> BaseModel:
             raise AgentOutputValidationError("FAILED_VERDICT_CANNOT_BE_SUCCESS")
         if model.verdict == "FAIL" and not model.defects:
             raise AgentOutputValidationError("FAILED_VERDICT_REQUIRES_DEFECTS")
+
+    code_files = getattr(model, "code_files", None)
+    if code_files:
+        for cf in code_files:
+            rp = cf.relative_path.strip()
+            if (
+                not rp
+                or rp.startswith(("/", "\\"))
+                or "\\" in rp
+                or ":" in rp
+                or ".." in rp.split("/")
+            ):
+                raise AgentOutputValidationError("INVALID_CODE_FILE_PATH")
 
     return model

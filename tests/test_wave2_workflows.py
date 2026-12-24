@@ -55,3 +55,15 @@ def test_wave2_workflow_json_structure_and_sync(wf_code: str):
         assert f'"{defn.prompt_version}"' in prep_code
         assert f'"{defn.output_schema_id}"' in prep_code
         assert (defn.prompt_version, defn.output_schema_id) in PROMPT_REGISTRY
+
+
+@pytest.mark.parametrize("filename", ["frontend.json", "backend.json"])
+def test_fe_be_workflows_support_code_writes(filename: str):
+    data = json.loads((WORKFLOWS_DIR / filename).read_text(encoding="utf-8"))
+    by_name = {n["name"]: n for n in data["nodes"]}
+    assert "Expand Artifact Writes" in by_name
+    prep_code = by_name["Prepare Agent Execution"]["parameters"]["jsCode"]
+    assert '"can_write_code": true' in prep_code
+    assert '"output_budget": 1024' in prep_code
+    map_code = by_name["Validate & Map Agent Output"]["parameters"]["jsCode"]
+    assert "subdir: 'repository'" in map_code

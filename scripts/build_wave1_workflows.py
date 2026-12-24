@@ -44,7 +44,7 @@ def _node_id(workflow_code: str, node_name: str) -> str:
     return str(uuid5(NAMESPACE_URL, f"agency-of-agents/{workflow_code}/{node_name}"))
 
 
-def _workflow_role_specs(workflow_code: str, agent_definitions=WAVE1_AGENT_DEFINITIONS) -> dict:
+def _workflow_role_specs(workflow_code: str, agent_definitions=WAVE1_AGENT_DEFINITIONS, enable_code_writes: bool = False) -> dict:
     specs = {}
     for role_code, defn in sorted(agent_definitions.items()):
         if workflow_code != "TEMPLATE" and defn.workflow_code != workflow_code:
@@ -63,6 +63,9 @@ def _workflow_role_specs(workflow_code: str, agent_definitions=WAVE1_AGENT_DEFIN
             "allowed_delegation_targets": sorted(defn.allowed_delegation_targets),
             "can_write_docs": role_code != "SA-02",
         }
+    if enable_code_writes:
+        for spec in specs.values():
+            spec["can_write_code"] = True
     return specs
 
 
@@ -579,10 +582,9 @@ if (Array.isArray(output.delegations)) {
   }
 }
 
-const shouldWrite = Boolean(
-  roleSpec.can_write_docs &&
-  (resultStatus === 'SUCCESS' || resultStatus === 'DELEGATION_REQUIRED')
-);
+const canPersist = (resultStatus === 'SUCCESS' || resultStatus === 'DELEGATION_REQUIRED');
+const shouldWriteDocs = Boolean(roleSpec.can_write_docs && canPersist);
+const shouldWrite = shouldWriteDocs;
 
 const shortTask = assignment.task_id.slice(0, 8).toLowerCase();
 const roleSlug = assignment.recipient.toLowerCase();
@@ -602,7 +604,7 @@ const markdownDoc = [
   ''
 ].join('\\n');
 
-const toolPayload = shouldWrite ? {
+const toolPayload = shouldWriteDocs ? {
   project_id: assignment.project_id,
   task_id: assignment.task_id,
   execution_id: assignment.execution_id,
@@ -618,10 +620,44 @@ const toolPayload = shouldWrite ? {
   }
 } : null;
 
+const toolPayloads = [];
+if (toolPayload) {
+  toolPayloads.push(toolPayload);
+}
+if (roleSpec.can_write_code && canPersist && Array.isArray(output.code_files)) {
+  const maxCodeFiles = Math.min(output.code_files.length, 4);
+  for (let idx = 0; idx < maxCodeFiles; idx++) {
+    const cf = output.code_files[idx];
+    if (!cf || typeof cf.relative_path !== 'string' || typeof cf.content !== 'string') continue;
+    let cleanRel = cf.relative_path.trim();
+    while (cleanRel.startsWith('./')) cleanRel = cleanRel.slice(2);
+    if (cleanRel.startsWith('repository/')) cleanRel = cleanRel.slice('repository/'.length);
+    if (!cleanRel || cleanRel.startsWith('/') || cleanRel.includes(String.fromCharCode(92)) || cleanRel.includes(':') || cleanRel.split('/').includes('..')) {
+      continue;
+    }
+    toolPayloads.push({
+      project_id: assignment.project_id,
+      task_id: assignment.task_id,
+      execution_id: assignment.execution_id,
+      lease_epoch: assignment.lease_epoch,
+      role_code: assignment.recipient,
+      tool_code: 'workspace.write_file',
+      operation_key: `agent-code:${assignment.execution_id}:${assignment.lease_epoch}:${assignment.recipient}:${idx}`,
+      arguments: {
+        subdir: 'repository',
+        relative_path: cleanRel,
+        content: cf.content,
+        overwrite: true
+      }
+    });
+  }
+}
+
 return [{
   json: {
-    should_write_artifact: shouldWrite,
+    should_write_artifact: toolPayloads.length > 0,
     tool_payload: toolPayload,
+    tool_payloads: toolPayloads,
     execution: {
       status: resultStatus,
       result: {
@@ -642,36 +678,60 @@ return [{
 }];"""
 
 
+def _expand_artifact_writes_js() -> str:
+    return """const mapped = $input.first().json || {};
+const payloads = Array.isArray(mapped.tool_payloads) && mapped.tool_payloads.length > 0
+  ? mapped.tool_payloads
+  : (mapped.tool_payload ? [mapped.tool_payload] : []);
+return payloads.map((tp, idx) => ({
+  json: {
+    artifact_index: idx,
+    tool_payload: tp
+  }
+}));"""
+
+
 def _merge_execution_js() -> str:
     return """const mapped = $('Validate & Map Agent Output').last().json;
 const execOut = JSON.parse(JSON.stringify(mapped.execution));
-const incoming = $input.first().json || {};
+const responses = $input.all().map((item) => item.json || {});
 
 if (mapped.should_write_artifact) {
   execOut.result.tools_called = true;
-  const statusCode = Number(incoming.statusCode || 0);
-  const body = incoming.body && typeof incoming.body === 'object' ? incoming.body : incoming;
+  const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  for (const incoming of responses) {
+    const statusCode = Number(incoming.statusCode || 0);
+    const body = incoming.body && typeof incoming.body === 'object' ? incoming.body : incoming;
 
-  if (statusCode === 200 && body.operation_status === 'VERIFIED') {
-    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (!Array.isArray(execOut.result.written_artifacts)) {
-      execOut.result.written_artifacts = [];
+    if (statusCode === 200 && body.operation_status === 'VERIFIED') {
+      if (!Array.isArray(execOut.result.written_artifacts)) {
+        execOut.result.written_artifacts = [];
+      }
+      const refPath = body.result_ref || null;
+      const artType = typeof refPath === 'string' && refPath.startsWith('repository/') ? 'code' : 'document';
+      execOut.result.written_artifacts.push({
+        type: artType,
+        path: refPath,
+        operation_id: body.operation_id || null,
+        idempotent_replay: Boolean(body.idempotent_replay)
+      });
+      if (typeof body.artifact_id === 'string' && uuidRe.test(body.artifact_id)) {
+        execOut.artifacts.push(body.artifact_id);
+      }
+    } else {
+      const warn = {
+        http_status: statusCode || null,
+        operation_status: body.operation_status || null,
+        error: body.error || incoming.message || 'TOOL_ARTIFACT_WRITE_SKIPPED'
+      };
+      if (!execOut.result.artifact_warning) {
+        execOut.result.artifact_warning = warn;
+      }
+      if (!Array.isArray(execOut.result.artifact_warnings)) {
+        execOut.result.artifact_warnings = [];
+      }
+      execOut.result.artifact_warnings.push(warn);
     }
-    execOut.result.written_artifacts.push({
-      type: 'document',
-      path: body.result_ref || null,
-      operation_id: body.operation_id || null,
-      idempotent_replay: Boolean(body.idempotent_replay)
-    });
-    if (typeof body.artifact_id === 'string' && uuidRe.test(body.artifact_id)) {
-      execOut.artifacts.push(body.artifact_id);
-    }
-  } else {
-    execOut.result.artifact_warning = {
-      http_status: statusCode || null,
-      operation_status: body.operation_status || null,
-      error: body.error || incoming.message || 'TOOL_ARTIFACT_WRITE_SKIPPED'
-    };
   }
 }
 
@@ -756,8 +816,8 @@ def _http_headers() -> dict:
     }
 
 
-def build_workflow(workflow_code: str, workflow_name: str, agent_definitions=WAVE1_AGENT_DEFINITIONS) -> dict:
-    role_specs = _workflow_role_specs(workflow_code, agent_definitions)
+def build_workflow(workflow_code: str, workflow_name: str, agent_definitions=WAVE1_AGENT_DEFINITIONS, enable_code_writes: bool = False) -> dict:
+    role_specs = _workflow_role_specs(workflow_code, agent_definitions, enable_code_writes=enable_code_writes)
 
     nodes = [
         {
@@ -1135,6 +1195,27 @@ def build_workflow(workflow_code: str, workflow_name: str, agent_definitions=WAV
         "Renew Execution Lease": {"main": [_edge("Generate Result ID")]},
         "Generate Result ID": {"main": [_edge("Format Task Result")]},
     }
+
+    if enable_code_writes:
+        nodes.append(
+            {
+                "parameters": {"jsCode": _expand_artifact_writes_js()},
+                "type": "n8n-nodes-base.code",
+                "typeVersion": 2,
+                "position": [3100, 40],
+                "id": _node_id(workflow_code, "Expand Artifact Writes"),
+                "name": "Expand Artifact Writes",
+            }
+        )
+        connections["Should Write Doc Artifact?"] = {
+            "main": [
+                _edge("Expand Artifact Writes"),
+                _edge("Merge Execution Output"),
+            ]
+        }
+        connections["Expand Artifact Writes"] = {
+            "main": [_edge("Write Artifact via Tool Executor")]
+        }
 
     return {
         "name": workflow_name,
