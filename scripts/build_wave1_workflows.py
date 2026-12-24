@@ -44,9 +44,9 @@ def _node_id(workflow_code: str, node_name: str) -> str:
     return str(uuid5(NAMESPACE_URL, f"agency-of-agents/{workflow_code}/{node_name}"))
 
 
-def _workflow_role_specs(workflow_code: str) -> dict:
+def _workflow_role_specs(workflow_code: str, agent_definitions=WAVE1_AGENT_DEFINITIONS) -> dict:
     specs = {}
-    for role_code, defn in sorted(WAVE1_AGENT_DEFINITIONS.items()):
+    for role_code, defn in sorted(agent_definitions.items()):
         if workflow_code != "TEMPLATE" and defn.workflow_code != workflow_code:
             continue
         specs[role_code] = {
@@ -756,8 +756,8 @@ def _http_headers() -> dict:
     }
 
 
-def build_workflow(workflow_code: str, workflow_name: str) -> dict:
-    role_specs = _workflow_role_specs(workflow_code)
+def build_workflow(workflow_code: str, workflow_name: str, agent_definitions=WAVE1_AGENT_DEFINITIONS) -> dict:
+    role_specs = _workflow_role_specs(workflow_code, agent_definitions)
 
     nodes = [
         {

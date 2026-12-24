@@ -6,6 +6,7 @@ from typing import Any, Mapping, Sequence
 from pydantic import BaseModel, ConfigDict
 
 from backend.agents.wave1_contracts import WAVE1_AGENT_DEFINITIONS
+from backend.agents.wave2_contracts import WAVE2_AGENT_DEFINITIONS
 from backend.llm_gateway.contracts import TASK_CONTEXT_LIMITS
 
 
@@ -72,7 +73,10 @@ def _build_prompt_registry() -> dict[tuple[str, str], PromptSpec]:
         ),
     }
 
-    for role_code, defn in WAVE1_AGENT_DEFINITIONS.items():
+    for role_code, defn in (
+        *WAVE1_AGENT_DEFINITIONS.items(),
+        *WAVE2_AGENT_DEFINITIONS.items(),
+    ):
         registry[(defn.prompt_version, defn.output_schema_id)] = PromptSpec(
             prompt_version=defn.prompt_version,
             output_schema_id=defn.output_schema_id,
