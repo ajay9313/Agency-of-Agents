@@ -59,7 +59,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const assignment = $('Receive Task Assignment').first().json;\nconst authorization = $input.first().json.authorization;\nconst WORKFLOW_CODE = \"WF-09\";\nconst ROLE_SPECS = {\n  \"DB\": {\n    \"role_code\": \"DB\",\n    \"workflow_code\": \"WF-09\",\n    \"role_type\": \"MAIN\",\n    \"parent_role_code\": null,\n    \"display_name\": \"DBA\",\n    \"prompt_version\": \"db-v1\",\n    \"output_schema_id\": \"db-output-v1\",\n    \"task_class\": \"ROUTINE\",\n    \"input_budget\": 2048,\n    \"output_budget\": 1024,\n    \"allowed_delegation_targets\": [\n      \"BE\",\n      \"DB-01\",\n      \"DB-02\",\n      \"SA\"\n    ],\n    \"can_write_docs\": true\n  },\n  \"DB-01\": {\n    \"role_code\": \"DB-01\",\n    \"workflow_code\": \"WF-09\",\n    \"role_type\": \"SPECIALIST\",\n    \"parent_role_code\": \"DB\",\n    \"display_name\": \"Schema Design\",\n    \"prompt_version\": \"db-01-v1\",\n    \"output_schema_id\": \"db-01-output-v1\",\n    \"task_class\": \"ROUTINE\",\n    \"input_budget\": 2048,\n    \"output_budget\": 1024,\n    \"allowed_delegation_targets\": [],\n    \"can_write_docs\": true\n  },\n  \"DB-02\": {\n    \"role_code\": \"DB-02\",\n    \"workflow_code\": \"WF-09\",\n    \"role_type\": \"SPECIALIST\",\n    \"parent_role_code\": \"DB\",\n    \"display_name\": \"Migration and Persistence\",\n    \"prompt_version\": \"db-02-v1\",\n    \"output_schema_id\": \"db-02-output-v1\",\n    \"task_class\": \"ROUTINE\",\n    \"input_budget\": 2048,\n    \"output_budget\": 1024,\n    \"allowed_delegation_targets\": [],\n    \"can_write_docs\": true\n  }\n};\n\nif (\n  $input.all().length !== 1 ||\n  $('Receive Task Assignment').all().length !== 1 ||\n  !authorization ||\n  authorization.status !== 'AUTHORIZED'\n) {\n  throw new Error('EXECUTION_NOT_AUTHORIZED');\n}\n\nif (\n  authorization.execution_id !== assignment.execution_id ||\n  authorization.task_id !== assignment.task_id ||\n  String(authorization.lease_epoch) !== String(assignment.lease_epoch) ||\n  authorization.role_code !== assignment.recipient\n) {\n  throw new Error('AUTHORIZATION_MISMATCH');\n}\n\nconst expiry = Date.parse(authorization.expires_at);\nif (!Number.isFinite(expiry) || expiry <= Date.now()) {\n  throw new Error('EXECUTION_LEASE_EXPIRED');\n}\n\nconst roleSpec = ROLE_SPECS[assignment.recipient];\nif (!roleSpec) {\n  throw new Error('UNSUPPORTED_WORKFLOW_ROLE: ' + assignment.recipient);\n}\n\nconst isSmokeTest = assignment.instruction === 'AGENCY_ORCHESTRATOR_SMOKE_TEST';\n\nreturn [{\n  json: {\n    workflow_code: WORKFLOW_CODE,\n    role_spec: roleSpec,\n    is_smoke_test: isSmokeTest,\n    authorization\n  }\n}];"
+        "jsCode": "const assignment = $('Receive Task Assignment').first().json;\nconst authorization = $input.first().json.authorization;\nconst WORKFLOW_CODE = \"WF-09\";\nconst ROLE_SPECS = {\n  \"DB\": {\n    \"role_code\": \"DB\",\n    \"workflow_code\": \"WF-09\",\n    \"role_type\": \"MAIN\",\n    \"parent_role_code\": null,\n    \"display_name\": \"DBA\",\n    \"prompt_version\": \"db-v1\",\n    \"output_schema_id\": \"db-output-v1\",\n    \"task_class\": \"ROUTINE\",\n    \"input_budget\": 2048,\n    \"output_budget\": 1024,\n    \"allowed_delegation_targets\": [\n      \"BE\",\n      \"DB-01\",\n      \"DB-02\",\n      \"SA\"\n    ],\n    \"can_write_docs\": true,\n    \"can_write_code\": true\n  },\n  \"DB-01\": {\n    \"role_code\": \"DB-01\",\n    \"workflow_code\": \"WF-09\",\n    \"role_type\": \"SPECIALIST\",\n    \"parent_role_code\": \"DB\",\n    \"display_name\": \"Schema Design\",\n    \"prompt_version\": \"db-01-v1\",\n    \"output_schema_id\": \"db-01-output-v1\",\n    \"task_class\": \"ROUTINE\",\n    \"input_budget\": 2048,\n    \"output_budget\": 1024,\n    \"allowed_delegation_targets\": [],\n    \"can_write_docs\": true,\n    \"can_write_code\": false\n  },\n  \"DB-02\": {\n    \"role_code\": \"DB-02\",\n    \"workflow_code\": \"WF-09\",\n    \"role_type\": \"SPECIALIST\",\n    \"parent_role_code\": \"DB\",\n    \"display_name\": \"Migration and Persistence\",\n    \"prompt_version\": \"db-02-v1\",\n    \"output_schema_id\": \"db-02-output-v1\",\n    \"task_class\": \"ROUTINE\",\n    \"input_budget\": 2048,\n    \"output_budget\": 1024,\n    \"allowed_delegation_targets\": [],\n    \"can_write_docs\": true,\n    \"can_write_code\": true\n  }\n};\n\nif (\n  $input.all().length !== 1 ||\n  $('Receive Task Assignment').all().length !== 1 ||\n  !authorization ||\n  authorization.status !== 'AUTHORIZED'\n) {\n  throw new Error('EXECUTION_NOT_AUTHORIZED');\n}\n\nif (\n  authorization.execution_id !== assignment.execution_id ||\n  authorization.task_id !== assignment.task_id ||\n  String(authorization.lease_epoch) !== String(assignment.lease_epoch) ||\n  authorization.role_code !== assignment.recipient\n) {\n  throw new Error('AUTHORIZATION_MISMATCH');\n}\n\nconst expiry = Date.parse(authorization.expires_at);\nif (!Number.isFinite(expiry) || expiry <= Date.now()) {\n  throw new Error('EXECUTION_LEASE_EXPIRED');\n}\n\nconst roleSpec = ROLE_SPECS[assignment.recipient];\nif (!roleSpec) {\n  throw new Error('UNSUPPORTED_WORKFLOW_ROLE: ' + assignment.recipient);\n}\n\nconst isSmokeTest = assignment.instruction === 'AGENCY_ORCHESTRATOR_SMOKE_TEST';\n\nreturn [{\n  json: {\n    workflow_code: WORKFLOW_CODE,\n    role_spec: roleSpec,\n    is_smoke_test: isSmokeTest,\n    authorization\n  }\n}];"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -491,6 +491,19 @@
       ],
       "id": "a8247114-61e7-5213-a3a4-d15a77674923",
       "name": "Format Task Result"
+    },
+    {
+      "parameters": {
+        "jsCode": "const mapped = $input.first().json || {};\nconst payloads = Array.isArray(mapped.tool_payloads) && mapped.tool_payloads.length > 0\n  ? mapped.tool_payloads\n  : (mapped.tool_payload ? [mapped.tool_payload] : []);\nreturn payloads.map((tp, idx) => ({\n  json: {\n    artifact_index: idx,\n    tool_payload: tp\n  }\n}));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3100,
+        40
+      ],
+      "id": "677d429c-d386-52c1-a426-8930783b3d30",
+      "name": "Expand Artifact Writes"
     }
   ],
   "connections": {
@@ -706,7 +719,7 @@
       "main": [
         [
           {
-            "node": "Write Artifact via Tool Executor",
+            "node": "Expand Artifact Writes",
             "type": "main",
             "index": 0
           }
@@ -769,6 +782,17 @@
         [
           {
             "node": "Format Task Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expand Artifact Writes": {
+      "main": [
+        [
+          {
+            "node": "Write Artifact via Tool Executor",
             "type": "main",
             "index": 0
           }

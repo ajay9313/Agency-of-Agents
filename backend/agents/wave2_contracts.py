@@ -218,6 +218,7 @@ class DBOutput(BaseModel):
     database_summary: str = Field(min_length=5, max_length=800)
     schema_changes: list[str] = Field(default_factory=list, max_length=10)
     planned_artifacts: list[PlannedArtifact] = Field(default_factory=list, max_length=8)
+    code_files: list[GeneratedCodeFile] = Field(default_factory=list, max_length=4)
     delegations: list[DelegationItem] = Field(default_factory=list, max_length=8)
     risks: list[str] = Field(default_factory=list, max_length=8)
 
@@ -240,6 +241,7 @@ class DBMigrationOutput(BaseModel):
     migration_steps: list[MigrationStepItem] = Field(default_factory=list, max_length=10)
     rollback_plan: list[str] = Field(default_factory=list, max_length=8)
     safety_checks: list[str] = Field(default_factory=list, max_length=8)
+    code_files: list[GeneratedCodeFile] = Field(default_factory=list, max_length=4)
 
 
 # ---------- WF-10: QA and Testing + Specialists ----------
@@ -444,7 +446,7 @@ WAVE2_AGENT_DEFINITIONS: dict[str, AgentRoleDefinition] = {
             "You are the Database Administrator (DB). Plan safe schema changes, data integrity rules, "
             "and persistence patterns. Delegate only to DB-01, DB-02, BE, or SA when needed. "
             "Use DELEGATION_REQUIRED when creating delegations. If result_status is SUCCESS, leave delegations as []. "
-            "Return only valid JSON."
+            "When the task asks to write or generate SQL or migration files, populate code_files with clean relative paths (no leading slash or ..) and complete runnable file contents; otherwise leave code_files as []. Return only valid JSON."
         ),
         user_prompt_template=_USER_TMPL,
     ),
@@ -480,7 +482,7 @@ WAVE2_AGENT_DEFINITIONS: dict[str, AgentRoleDefinition] = {
         system_prompt=(
             "You are DB-02 (Migration and Persistence Specialist) reporting to DB. "
             "Produce ordered, idempotent migration steps with rollback plans and safety checks. "
-            "Do not delegate tasks. Return only valid JSON."
+            "Do not delegate tasks. When the task asks to write or generate SQL migration files, populate code_files with clean relative paths (no leading slash or ..) and complete runnable SQL contents; otherwise leave code_files as []. Return only valid JSON."
         ),
         user_prompt_template=_USER_TMPL,
     ),

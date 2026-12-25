@@ -64,8 +64,9 @@ def _workflow_role_specs(workflow_code: str, agent_definitions=WAVE1_AGENT_DEFIN
             "can_write_docs": role_code != "SA-02",
         }
     if enable_code_writes:
-        for spec in specs.values():
-            spec["can_write_code"] = True
+        for rc, spec in specs.items():
+            defn = agent_definitions[rc]
+            spec["can_write_code"] = "code_files" in getattr(defn.response_model, "model_fields", {})
     return specs
 
 

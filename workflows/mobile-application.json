@@ -1,0 +1,816 @@
+{
+  "name": "WF-07 - Mobile Application",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "passthrough"
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -600,
+        0
+      ],
+      "id": "2daf59a0-4f3e-5a81-9310-50efd8fe22dd",
+      "name": "Receive Task Assignment"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\nfunction check(condition, message) {\n  if (!condition) {\n    throw new Error(\"INVALID_TASK_ASSIGNMENT: \" + message);\n  }\n}\n\ncheck(items.length === 1, \"Exactly one assignment is required\");\n\nconst data = items[0].json;\n\nconst requiredFields = [\n  \"schema_version\",\n  \"message_type\",\n  \"message_id\",\n  \"project_id\",\n  \"task_id\",\n  \"parent_task_id\",\n  \"correlation_id\",\n  \"execution_id\",\n  \"lease_epoch\",\n  \"sender\",\n  \"recipient\",\n  \"attempt\",\n  \"instruction\",\n  \"priority\",\n  \"context_refs\",\n  \"dependencies\",\n  \"idempotency_key\"\n];\n\nfor (const field of requiredFields) {\n  check(\n    Object.prototype.hasOwnProperty.call(data, field),\n    \"Missing field: \" + field\n  );\n}\n\nfor (const field of Object.keys(data)) {\n  check(\n    requiredFields.includes(field),\n    \"Unexpected field: \" + field\n  );\n}\n\nconst isUUID = value =>\n  typeof value === \"string\" &&\n  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);\n\ncheck(data.schema_version === \"1.0\", \"Invalid schema version\");\ncheck(data.message_type === \"TASK_ASSIGNMENT\", \"Invalid message type\");\n\nfor (const field of [\n  \"message_id\",\n  \"project_id\",\n  \"task_id\",\n  \"correlation_id\",\n  \"execution_id\"\n]) {\n  check(isUUID(data[field]), \"Invalid UUID: \" + field);\n}\n\ncheck(\n  data.parent_task_id === null || isUUID(data.parent_task_id),\n  \"Invalid parent task ID\"\n);\n\ncheck(\n  data.parent_task_id === null ||\n  data.parent_task_id.toLowerCase() !== data.task_id.toLowerCase(),\n  \"Task cannot be its own parent\"\n);\n\ncheck(\n  Number.isSafeInteger(data.lease_epoch) && data.lease_epoch >= 1,\n  \"Invalid lease epoch\"\n);\n\ncheck(\n  Number.isSafeInteger(data.attempt) && data.attempt >= 1,\n  \"Invalid execution attempt\"\n);\n\ncheck(data.sender === \"WF-00\", \"Invalid sender\");\n\ncheck(\n  typeof data.recipient === \"string\" &&\n  data.recipient.trim().length > 0 &&\n  data.recipient.length <= 50 &&\n  ![\"WF-00\", \"WF-13\"].includes(data.recipient),\n  \"Invalid recipient\"\n);\n\ncheck(\n  typeof data.instruction === \"string\" &&\n  data.instruction.trim().length > 0,\n  \"Invalid instruction\"\n);\n\ncheck(\n  Number.isInteger(data.priority) &&\n  [25, 50, 75, 100].includes(data.priority),\n  \"Invalid priority\"\n);\n\ncheck(\n  Array.isArray(data.context_refs) &&\n  data.context_refs.every(value => typeof value === \"string\"),\n  \"Invalid context references\"\n);\n\ncheck(\n  Array.isArray(data.dependencies) &&\n  data.dependencies.every(isUUID),\n  \"Invalid dependencies\"\n);\n\nconst dependencies = data.dependencies.map(value => value.toLowerCase());\n\ncheck(\n  !dependencies.includes(data.task_id.toLowerCase()),\n  \"Self-dependency prohibited\"\n);\n\ncheck(\n  new Set(dependencies).size === dependencies.length,\n  \"Duplicate dependencies\"\n);\n\ncheck(\n  typeof data.idempotency_key === \"string\" &&\n  data.idempotency_key.length >= 1 &&\n  data.idempotency_key.length <= 255,\n  \"Invalid idempotency key\"\n);\n\nreturn [{ json: data }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -380,
+        0
+      ],
+      "id": "b0175e1e-b828-58bd-89e3-9fd9abe5b125",
+      "name": "Validate Task Assignment"
+    },
+    {
+      "parameters": {
+        "jsCode": "const assignment = $input.first().json;\nconst EXPECTED_WORKFLOW = \"WF-07\";\n\nconst groups = [\n  [\"WF-01\", \"PM\", 2],\n  [\"WF-02\", \"TL\", 2],\n  [\"WF-03\", \"SA\", 2],\n  [\"WF-04\", \"CS\", 2],\n  [\"WF-05\", \"FE\", 3],\n  [\"WF-06\", \"BE\", 3],\n  [\"WF-07\", \"MA\", 2],\n  [\"WF-08\", \"DO\", 2],\n  [\"WF-09\", \"DB\", 2],\n  [\"WF-10\", \"QA\", 2],\n  [\"WF-11\", \"SE\", 2],\n  [\"WF-12\", \"RC\", 2]\n];\n\nconst registry = new Map();\n\nfor (const [workflow, mainRole, specialists] of groups) {\n  registry.set(mainRole, {\n    workflow_code: workflow,\n    role_code: mainRole,\n    role_type: \"MAIN\",\n    parent_role_code: null\n  });\n\n  for (let i = 1; i <= specialists; i++) {\n    const roleCode = mainRole + \"-\" + String(i).padStart(2, \"0\");\n    registry.set(roleCode, {\n      workflow_code: workflow,\n      role_code: roleCode,\n      role_type: \"SPECIALIST\",\n      parent_role_code: mainRole\n    });\n  }\n}\n\nconst role = registry.get(assignment.recipient);\nif (!role) {\n  throw new Error(\"UNKNOWN_AGENT_ROLE\");\n}\n\nif (EXPECTED_WORKFLOW !== \"TEMPLATE\" && role.workflow_code !== EXPECTED_WORKFLOW) {\n  throw new Error(\"ROLE_WORKFLOW_MISMATCH: \" + role.role_code + \" belongs to \" + role.workflow_code);\n}\n\nreturn [{\n  json: {\n    assignment,\n    role,\n    registry_verified: true,\n    execution_allowed: false\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -160,
+        0
+      ],
+      "id": "7793852a-afc1-5361-91e9-b747fb23af03",
+      "name": "Resolve Agent Role"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT execution.authorize_agent_start(\n    $1::JSONB,\n    $2::TEXT,\n    $3::TEXT\n) AS authorization;",
+        "options": {
+          "queryReplacement": "={{ [\n    JSON.stringify($('Receive Task Assignment').first().json),\n    String($workflow.id),\n    String($execution.id)\n] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        60,
+        0
+      ],
+      "id": "c5c6e95a-49da-5965-8e3d-2110b32de5d7",
+      "name": "Authorize Agent Execution"
+    },
+    {
+      "parameters": {
+        "jsCode": "const assignment = $('Receive Task Assignment').first().json;\nconst authorization = $input.first().json.authorization;\nconst WORKFLOW_CODE = \"WF-07\";\nconst ROLE_SPECS = {\n  \"MA\": {\n    \"role_code\": \"MA\",\n    \"workflow_code\": \"WF-07\",\n    \"role_type\": \"MAIN\",\n    \"parent_role_code\": null,\n    \"display_name\": \"Mobile Application\",\n    \"prompt_version\": \"ma-v1\",\n    \"output_schema_id\": \"ma-output-v1\",\n    \"task_class\": \"ROUTINE\",\n    \"input_budget\": 2048,\n    \"output_budget\": 1024,\n    \"allowed_delegation_targets\": [\n      \"BE\",\n      \"FE\",\n      \"MA-01\",\n      \"MA-02\",\n      \"QA\"\n    ],\n    \"can_write_docs\": true,\n    \"can_write_code\": true\n  },\n  \"MA-01\": {\n    \"role_code\": \"MA-01\",\n    \"workflow_code\": \"WF-07\",\n    \"role_type\": \"SPECIALIST\",\n    \"parent_role_code\": \"MA\",\n    \"display_name\": \"Responsive Layout\",\n    \"prompt_version\": \"ma-01-v1\",\n    \"output_schema_id\": \"ma-01-output-v1\",\n    \"task_class\": \"ROUTINE\",\n    \"input_budget\": 2048,\n    \"output_budget\": 1024,\n    \"allowed_delegation_targets\": [],\n    \"can_write_docs\": true,\n    \"can_write_code\": true\n  },\n  \"MA-02\": {\n    \"role_code\": \"MA-02\",\n    \"workflow_code\": \"WF-07\",\n    \"role_type\": \"SPECIALIST\",\n    \"parent_role_code\": \"MA\",\n    \"display_name\": \"Mobile Usability\",\n    \"prompt_version\": \"ma-02-v1\",\n    \"output_schema_id\": \"ma-02-output-v1\",\n    \"task_class\": \"ROUTINE\",\n    \"input_budget\": 2048,\n    \"output_budget\": 1024,\n    \"allowed_delegation_targets\": [],\n    \"can_write_docs\": true,\n    \"can_write_code\": true\n  }\n};\n\nif (\n  $input.all().length !== 1 ||\n  $('Receive Task Assignment').all().length !== 1 ||\n  !authorization ||\n  authorization.status !== 'AUTHORIZED'\n) {\n  throw new Error('EXECUTION_NOT_AUTHORIZED');\n}\n\nif (\n  authorization.execution_id !== assignment.execution_id ||\n  authorization.task_id !== assignment.task_id ||\n  String(authorization.lease_epoch) !== String(assignment.lease_epoch) ||\n  authorization.role_code !== assignment.recipient\n) {\n  throw new Error('AUTHORIZATION_MISMATCH');\n}\n\nconst expiry = Date.parse(authorization.expires_at);\nif (!Number.isFinite(expiry) || expiry <= Date.now()) {\n  throw new Error('EXECUTION_LEASE_EXPIRED');\n}\n\nconst roleSpec = ROLE_SPECS[assignment.recipient];\nif (!roleSpec) {\n  throw new Error('UNSUPPORTED_WORKFLOW_ROLE: ' + assignment.recipient);\n}\n\nconst isSmokeTest = assignment.instruction === 'AGENCY_ORCHESTRATOR_SMOKE_TEST';\n\nreturn [{\n  json: {\n    workflow_code: WORKFLOW_CODE,\n    role_spec: roleSpec,\n    is_smoke_test: isSmokeTest,\n    authorization\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        280,
+        0
+      ],
+      "id": "1d75a291-7414-598e-a1db-c45533d9a0bf",
+      "name": "Prepare Agent Execution"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "89dc8060-21e1-54e6-88a9-cca2cd32b40b",
+              "leftValue": "={{ $json.is_smoke_test }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        500,
+        0
+      ],
+      "id": "4ce8eb7a-e3e1-545f-84d2-286591ac68cf",
+      "name": "Is Orchestrator Smoke Test?"
+    },
+    {
+      "parameters": {
+        "jsCode": "const assignment = $('Receive Task Assignment').first().json;\nreturn [{\n  json: {\n    status: 'SUCCESS',\n    result: {\n      summary: \"WF-07 - Mobile Application\" + ' orchestrator smoke test succeeded for ' + assignment.recipient,\n      role_code: assignment.recipient,\n      test_only: true,\n      llm_called: false,\n      tools_called: false\n    },\n    artifacts: [],\n    errors: []\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        760,
+        -240
+      ],
+      "id": "cb38e57c-9218-5d80-bb6f-0b07c7a3d712",
+      "name": "Build Smoke Test Result"
+    },
+    {
+      "parameters": {
+        "action": "generate",
+        "dataPropertyName": "llm_request_id"
+      },
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        740,
+        120
+      ],
+      "id": "8c46424e-ad02-55fd-a923-3cbbb6a309c3",
+      "name": "Generate LLM Request ID"
+    },
+    {
+      "parameters": {
+        "jsCode": "const assignment = $('Receive Task Assignment').first().json;\nconst prep = $('Prepare Agent Execution').first().json;\nconst reqId = $input.first().json.llm_request_id;\n\nconst uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\nif (typeof reqId !== 'string' || !uuidRe.test(reqId)) {\n  throw new Error('INVALID_LLM_REQUEST_ID');\n}\n\nconst idempotencyKey = `llm:${assignment.execution_id}:${assignment.lease_epoch}:${assignment.attempt}:${assignment.recipient}`;\n\nconst llmRequest = {\n  schema_version: '1.0',\n  request_id: reqId,\n  project_id: assignment.project_id,\n  task_id: assignment.task_id,\n  execution_id: assignment.execution_id,\n  lease_epoch: assignment.lease_epoch,\n  role_id: assignment.recipient,\n  attempt: assignment.attempt,\n  correlation_id: assignment.correlation_id,\n  idempotency_key: idempotencyKey,\n  prompt_version: prep.role_spec.prompt_version,\n  context_refs: [],\n  output_schema_id: prep.role_spec.output_schema_id,\n  task_class: prep.role_spec.task_class,\n  input_budget: prep.role_spec.input_budget,\n  output_budget: prep.role_spec.output_budget\n};\n\nreturn [{\n  json: {\n    llm_request_id: reqId,\n    llm_request: llmRequest\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        120
+      ],
+      "id": "629ab28c-e32c-5eb5-82f2-5e44585f309d",
+      "name": "Build LLM Request Payload"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8000/internal/v1/llm/requests",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Agency-Role",
+              "value": "={{ $('Receive Task Assignment').first().json.recipient }}"
+            },
+            {
+              "name": "X-Agency-Execution-Id",
+              "value": "={{ String($execution.id) }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.llm_request) }}",
+        "options": {
+          "timeout": 15000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1180,
+        120
+      ],
+      "id": "d5e53e03-0a98-5be5-bb27-c47cccea2858",
+      "name": "Submit LLM Request",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "18b5a6f6-ac25-5ef9-99c3-7587e09cf9c2",
+              "leftValue": "={{ [200, 202].includes(Number($json.statusCode || 0)) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1400,
+        120
+      ],
+      "id": "48b17b6a-a7ae-5229-a3e1-93767121dd83",
+      "name": "Was Submit Accepted?"
+    },
+    {
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      },
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1640,
+        20
+      ],
+      "id": "8e01b5b6-a09d-57b6-87ef-0a26a62c7955",
+      "name": "Wait Before Poll"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT execution.renew_agent_workflow_lease(\n    $1::UUID,\n    $2::BIGINT,\n    $3::TEXT,\n    $4::TEXT\n) AS heartbeat;",
+        "options": {
+          "queryReplacement": "={{ [\n    $('Receive Task Assignment').first().json.execution_id,\n    $('Receive Task Assignment').first().json.lease_epoch,\n    String($workflow.id),\n    String($execution.id)\n] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        1860,
+        20
+      ],
+      "id": "52e24719-a9a8-5984-9d2d-cc48204911c0",
+      "name": "Renew Lease During Wait"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=http://127.0.0.1:8000/internal/v1/llm/requests/{{ $('Generate LLM Request ID').first().json.llm_request_id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Agency-Role",
+              "value": "={{ $('Receive Task Assignment').first().json.recipient }}"
+            },
+            {
+              "name": "X-Agency-Execution-Id",
+              "value": "={{ String($execution.id) }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2080,
+        20
+      ],
+      "id": "26acf6b1-b629-5489-b3f6-e4c4f8ad8b5c",
+      "name": "Poll LLM Request Status",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const resp = $input.first().json || {};\nconst statusCode = Number(resp.statusCode || 0);\nconst body = resp.body && typeof resp.body === 'object' ? resp.body : resp;\nconst pollCount = $runIndex + 1;\nconst MAX_POLLS = 60;\n\nconst PENDING_STATES = new Set([\n  'SUBMITTED',\n  'QUEUED',\n  'RESERVED',\n  'RUNNING',\n  'IN_PROGRESS',\n  'PENDING'\n]);\n\nif (statusCode >= 400 || statusCode === 0) {\n  return [{\n    json: {\n      poll_state: 'ERROR',\n      poll_count: pollCount,\n      http_status: statusCode,\n      llm_status: null,\n      error_code: String(body.detail || body.error || ('LLM_POLL_HTTP_' + statusCode)),\n      retryable: statusCode === 503 || statusCode === 429,\n      llm_body: body\n    }\n  }];\n}\n\nconst llmStatus = String(body.status || '').toUpperCase();\n\nif (llmStatus === 'COMPLETED' && body.result && typeof body.result === 'object') {\n  return [{\n    json: {\n      poll_state: 'READY',\n      poll_count: pollCount,\n      http_status: statusCode,\n      llm_status: llmStatus,\n      result: body.result,\n      cache_hit: Boolean(body.cache_hit),\n      provider: body.provider || null,\n      model_name: body.model_name || null,\n      llm_request_id: body.request_id || $('Generate LLM Request ID').first().json.llm_request_id\n    }\n  }];\n}\n\nif (PENDING_STATES.has(llmStatus)) {\n  if (pollCount >= MAX_POLLS) {\n    return [{\n      json: {\n        poll_state: 'ERROR',\n        poll_count: pollCount,\n        http_status: statusCode,\n        llm_status: llmStatus,\n        error_code: 'LLM_POLL_TIMEOUT',\n        retryable: true,\n        llm_body: body\n      }\n    }];\n  }\n  return [{\n    json: {\n      poll_state: 'PENDING',\n      poll_count: pollCount,\n      http_status: statusCode,\n      llm_status: llmStatus\n    }\n  }];\n}\n\nreturn [{\n  json: {\n    poll_state: 'ERROR',\n    poll_count: pollCount,\n    http_status: statusCode,\n    llm_status: llmStatus || 'UNKNOWN',\n    error_code: String(body.error_code || body.detail || ('LLM_TERMINAL_' + (llmStatus || 'UNKNOWN'))),\n    retryable: llmStatus === 'RECONCILING',\n    llm_body: body\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2300,
+        20
+      ],
+      "id": "f93dc24f-8e4e-5c7a-8e2e-7944ba3bef44",
+      "name": "Evaluate LLM Poll"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "b1d8150b-6ab8-5f38-853f-20fba44997c3",
+              "leftValue": "={{ $json.poll_state === 'PENDING' }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2520,
+        20
+      ],
+      "id": "50341ff9-fe6d-5404-89d6-458fdc4a1f00",
+      "name": "Is LLM Still Pending?"
+    },
+    {
+      "parameters": {
+        "jsCode": "const assignment = $('Receive Task Assignment').first().json;\nconst prep = $('Prepare Agent Execution').first().json;\nconst roleSpec = prep.role_spec;\nconst incoming = $input.first().json || {};\n\nconst ALLOWED_STATUSES = new Set([\n  'SUCCESS',\n  'DELEGATION_REQUIRED',\n  'CLARIFICATION_REQUIRED',\n  'APPROVAL_REQUIRED',\n  'FAILED',\n  'BLOCKED'\n]);\n\n// Case 1: Submit HTTP request was rejected (came directly from Submit LLM Request)\nif (!incoming.poll_state) {\n  const code = Number(incoming.statusCode || 0);\n  const body = incoming.body && typeof incoming.body === 'object' ? incoming.body : incoming;\n  const errCode = String(body.detail || body.error || ('LLM_SUBMIT_HTTP_' + code));\n  return [{\n    json: {\n      should_write_artifact: false,\n      execution: {\n        status: code === 503 ? 'BLOCKED' : 'FAILED',\n        result: {\n          summary: 'LLM Gateway rejected request for ' + assignment.recipient,\n          role_code: assignment.recipient,\n          llm_called: true,\n          tools_called: false,\n          http_status: code\n        },\n        artifacts: [],\n        errors: [{\n          code: errCode,\n          message: 'LLM Gateway submission failed with HTTP ' + code,\n          retryable: code === 503 || code === 429\n        }]\n      }\n    }\n  }];\n}\n\n// Case 2: Poll ended in error or timeout\nif (incoming.poll_state !== 'READY') {\n  return [{\n    json: {\n      should_write_artifact: false,\n      execution: {\n        status: incoming.retryable ? 'BLOCKED' : 'FAILED',\n        result: {\n          summary: 'LLM inference did not complete for ' + assignment.recipient,\n          role_code: assignment.recipient,\n          llm_called: true,\n          tools_called: false,\n          llm_status: incoming.llm_status,\n          poll_count: incoming.poll_count\n        },\n        artifacts: [],\n        errors: [{\n          code: String(incoming.error_code || 'LLM_INFERENCE_FAILED'),\n          message: 'LLM request ended in state ' + String(incoming.llm_status || 'ERROR'),\n          retryable: Boolean(incoming.retryable)\n        }]\n      }\n    }\n  }];\n}\n\n// Case 3: LLM returned verified structured JSON output\nconst output = incoming.result;\nconst resultStatus = String(output.result_status || '');\nif (!ALLOWED_STATUSES.has(resultStatus)) {\n  return [{\n    json: {\n      should_write_artifact: false,\n      execution: {\n        status: 'FAILED',\n        result: {\n          summary: 'Agent returned invalid result_status',\n          role_code: assignment.recipient,\n          llm_called: true,\n          tools_called: false\n        },\n        artifacts: [],\n        errors: [{\n          code: 'INVALID_AGENT_RESULT_STATUS',\n          message: 'Unexpected result_status: ' + resultStatus,\n          retryable: false\n        }]\n      }\n    }\n  }];\n}\n\n// Enforce role delegation boundaries\nconst allowedTargets = new Set(roleSpec.allowed_delegation_targets || []);\nif (Array.isArray(output.delegations)) {\n  for (const item of output.delegations) {\n    if (!item || !allowedTargets.has(item.target_role_code)) {\n      return [{\n        json: {\n          should_write_artifact: false,\n          execution: {\n            status: 'FAILED',\n            result: {\n              summary: 'Blocked unauthorized delegation from ' + assignment.recipient,\n              role_code: assignment.recipient,\n              llm_called: true,\n              tools_called: false\n            },\n            artifacts: [],\n            errors: [{\n              code: 'DELEGATION_TARGET_NOT_ALLOWED',\n              message: 'Role ' + assignment.recipient + ' cannot delegate to ' + String(item && item.target_role_code),\n              retryable: false\n            }]\n          }\n        }\n      }];\n    }\n  }\n}\n\nconst canPersist = (resultStatus === 'SUCCESS' || resultStatus === 'DELEGATION_REQUIRED');\nconst shouldWriteDocs = Boolean(roleSpec.can_write_docs && canPersist);\nconst shouldWrite = shouldWriteDocs;\n\nconst shortTask = assignment.task_id.slice(0, 8).toLowerCase();\nconst roleSlug = assignment.recipient.toLowerCase();\nconst relPath = `${roleSlug}-${shortTask}.md`;\nconst markdownDoc = [\n  `# ${roleSpec.display_name} (${assignment.recipient}) Deliverable`,\n  '',\n  `- **Task ID:** \\`${assignment.task_id}\\``,\n  `- **Execution ID:** \\`${assignment.execution_id}\\``,\n  `- **Status:** \\`${resultStatus}\\``,\n  `- **Prompt Version:** \\`${roleSpec.prompt_version}\\``,\n  '',\n  '## Structured Output',\n  '```json',\n  JSON.stringify(output, null, 2),\n  '```',\n  ''\n].join('\\n');\n\nconst toolPayload = shouldWriteDocs ? {\n  project_id: assignment.project_id,\n  task_id: assignment.task_id,\n  execution_id: assignment.execution_id,\n  lease_epoch: assignment.lease_epoch,\n  role_code: assignment.recipient,\n  tool_code: 'workspace.write_file',\n  operation_key: `agent-doc:${assignment.execution_id}:${assignment.lease_epoch}:${assignment.recipient}`,\n  arguments: {\n    subdir: 'docs',\n    relative_path: relPath,\n    content: markdownDoc,\n    overwrite: true\n  }\n} : null;\n\nconst toolPayloads = [];\nif (toolPayload) {\n  toolPayloads.push(toolPayload);\n}\nif (roleSpec.can_write_code && canPersist && Array.isArray(output.code_files)) {\n  const maxCodeFiles = Math.min(output.code_files.length, 4);\n  for (let idx = 0; idx < maxCodeFiles; idx++) {\n    const cf = output.code_files[idx];\n    if (!cf || typeof cf.relative_path !== 'string' || typeof cf.content !== 'string') continue;\n    let cleanRel = cf.relative_path.trim();\n    while (cleanRel.startsWith('./')) cleanRel = cleanRel.slice(2);\n    if (cleanRel.startsWith('repository/')) cleanRel = cleanRel.slice('repository/'.length);\n    if (!cleanRel || cleanRel.startsWith('/') || cleanRel.includes(String.fromCharCode(92)) || cleanRel.includes(':') || cleanRel.split('/').includes('..')) {\n      continue;\n    }\n    toolPayloads.push({\n      project_id: assignment.project_id,\n      task_id: assignment.task_id,\n      execution_id: assignment.execution_id,\n      lease_epoch: assignment.lease_epoch,\n      role_code: assignment.recipient,\n      tool_code: 'workspace.write_file',\n      operation_key: `agent-code:${assignment.execution_id}:${assignment.lease_epoch}:${assignment.recipient}:${idx}`,\n      arguments: {\n        subdir: 'repository',\n        relative_path: cleanRel,\n        content: cf.content,\n        overwrite: true\n      }\n    });\n  }\n}\n\nreturn [{\n  json: {\n    should_write_artifact: toolPayloads.length > 0,\n    tool_payload: toolPayload,\n    tool_payloads: toolPayloads,\n    execution: {\n      status: resultStatus,\n      result: {\n        role_code: assignment.recipient,\n        workflow_code: roleSpec.workflow_code,\n        prompt_version: roleSpec.prompt_version,\n        output_schema_id: roleSpec.output_schema_id,\n        llm_request_id: incoming.llm_request_id,\n        cache_hit: incoming.cache_hit,\n        llm_called: true,\n        tools_called: false,\n        output\n      },\n      artifacts: [],\n      errors: []\n    }\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2760,
+        120
+      ],
+      "id": "2246f55d-2d79-5e8d-a289-af864c50296f",
+      "name": "Validate & Map Agent Output"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "5e83ab86-6986-577d-986d-43d4566a396e",
+              "leftValue": "={{ $json.should_write_artifact }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2980,
+        120
+      ],
+      "id": "76671aea-1b8a-58f5-ac37-0023b363caa9",
+      "name": "Should Write Doc Artifact?"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8001/internal/v1/tools/execute",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Agency-Role",
+              "value": "={{ $('Receive Task Assignment').first().json.recipient }}"
+            },
+            {
+              "name": "X-Agency-Execution-Id",
+              "value": "={{ String($execution.id) }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.tool_payload) }}",
+        "options": {
+          "timeout": 20000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3220,
+        40
+      ],
+      "id": "0ae1d62b-2285-5b07-b87f-6281aea88e65",
+      "name": "Write Artifact via Tool Executor",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const mapped = $('Validate & Map Agent Output').last().json;\nconst execOut = JSON.parse(JSON.stringify(mapped.execution));\nconst responses = $input.all().map((item) => item.json || {});\n\nif (mapped.should_write_artifact) {\n  execOut.result.tools_called = true;\n  const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;\n  for (const incoming of responses) {\n    const statusCode = Number(incoming.statusCode || 0);\n    const body = incoming.body && typeof incoming.body === 'object' ? incoming.body : incoming;\n\n    if (statusCode === 200 && body.operation_status === 'VERIFIED') {\n      if (!Array.isArray(execOut.result.written_artifacts)) {\n        execOut.result.written_artifacts = [];\n      }\n      const refPath = body.result_ref || null;\n      const artType = typeof refPath === 'string' && refPath.startsWith('repository/') ? 'code' : 'document';\n      execOut.result.written_artifacts.push({\n        type: artType,\n        path: refPath,\n        operation_id: body.operation_id || null,\n        idempotent_replay: Boolean(body.idempotent_replay)\n      });\n      if (typeof body.artifact_id === 'string' && uuidRe.test(body.artifact_id)) {\n        execOut.artifacts.push(body.artifact_id);\n      }\n    } else {\n      const warn = {\n        http_status: statusCode || null,\n        operation_status: body.operation_status || null,\n        error: body.error || incoming.message || 'TOOL_ARTIFACT_WRITE_SKIPPED'\n      };\n      if (!execOut.result.artifact_warning) {\n        execOut.result.artifact_warning = warn;\n      }\n      if (!Array.isArray(execOut.result.artifact_warnings)) {\n        execOut.result.artifact_warnings = [];\n      }\n      execOut.result.artifact_warnings.push(warn);\n    }\n  }\n}\n\nreturn [{ json: execOut }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3460,
+        120
+      ],
+      "id": "d6c97298-157b-5c33-95f7-8f6c4d9b2cce",
+      "name": "Merge Execution Output"
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $input.first().json;\nreturn [{ json: data }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3680,
+        0
+      ],
+      "id": "58fb1515-f1da-5232-abef-0ce418d05c24",
+      "name": "Finalize Execution Payload"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT execution.renew_agent_workflow_lease(\n    $1::UUID,\n    $2::BIGINT,\n    $3::TEXT,\n    $4::TEXT\n) AS heartbeat;",
+        "options": {
+          "queryReplacement": "={{ [\n    $('Receive Task Assignment').first().json.execution_id,\n    $('Receive Task Assignment').first().json.lease_epoch,\n    String($workflow.id),\n    String($execution.id)\n] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        3900,
+        0
+      ],
+      "id": "d2bd09d9-0c42-51c2-be24-dd1c5abb26a7",
+      "name": "Renew Execution Lease"
+    },
+    {
+      "parameters": {
+        "action": "generate",
+        "dataPropertyName": "result_message_id"
+      },
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        4120,
+        0
+      ],
+      "id": "a905a8dd-cbae-54f3-9e0f-fe8349c4516e",
+      "name": "Generate Result ID"
+    },
+    {
+      "parameters": {
+        "jsCode": "const assignment = $('Receive Task Assignment').first().json;\nconst execution = $('Finalize Execution Payload').last().json;\nconst messageId = $input.first().json.result_message_id;\n\nconst uuidPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;\nif (typeof messageId !== 'string' || !uuidPattern.test(messageId)) {\n  throw new Error('INVALID_RESULT_MESSAGE_ID');\n}\n\nreturn [{\n  json: {\n    schema_version: '1.0',\n    message_type: 'TASK_RESULT',\n    message_id: messageId,\n    project_id: assignment.project_id,\n    task_id: assignment.task_id,\n    parent_task_id: assignment.parent_task_id,\n    correlation_id: assignment.correlation_id,\n    execution_id: assignment.execution_id,\n    lease_epoch: assignment.lease_epoch,\n    sender: assignment.recipient,\n    recipient: 'WF-00',\n    attempt: assignment.attempt,\n    status: execution.status,\n    result: execution.result,\n    artifacts: execution.artifacts,\n    errors: execution.errors\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4340,
+        0
+      ],
+      "id": "444e871a-695a-5b0b-b0c1-0290de9f069e",
+      "name": "Format Task Result"
+    },
+    {
+      "parameters": {
+        "jsCode": "const mapped = $input.first().json || {};\nconst payloads = Array.isArray(mapped.tool_payloads) && mapped.tool_payloads.length > 0\n  ? mapped.tool_payloads\n  : (mapped.tool_payload ? [mapped.tool_payload] : []);\nreturn payloads.map((tp, idx) => ({\n  json: {\n    artifact_index: idx,\n    tool_payload: tp\n  }\n}));"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3100,
+        40
+      ],
+      "id": "536c5d54-f63e-560d-a956-843a297c70d1",
+      "name": "Expand Artifact Writes"
+    }
+  ],
+  "connections": {
+    "Receive Task Assignment": {
+      "main": [
+        [
+          {
+            "node": "Validate Task Assignment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Task Assignment": {
+      "main": [
+        [
+          {
+            "node": "Resolve Agent Role",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve Agent Role": {
+      "main": [
+        [
+          {
+            "node": "Authorize Agent Execution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Authorize Agent Execution": {
+      "main": [
+        [
+          {
+            "node": "Prepare Agent Execution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Agent Execution": {
+      "main": [
+        [
+          {
+            "node": "Is Orchestrator Smoke Test?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Orchestrator Smoke Test?": {
+      "main": [
+        [
+          {
+            "node": "Build Smoke Test Result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Generate LLM Request ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Smoke Test Result": {
+      "main": [
+        [
+          {
+            "node": "Finalize Execution Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate LLM Request ID": {
+      "main": [
+        [
+          {
+            "node": "Build LLM Request Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build LLM Request Payload": {
+      "main": [
+        [
+          {
+            "node": "Submit LLM Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Submit LLM Request": {
+      "main": [
+        [
+          {
+            "node": "Was Submit Accepted?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Was Submit Accepted?": {
+      "main": [
+        [
+          {
+            "node": "Wait Before Poll",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Validate & Map Agent Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait Before Poll": {
+      "main": [
+        [
+          {
+            "node": "Renew Lease During Wait",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Renew Lease During Wait": {
+      "main": [
+        [
+          {
+            "node": "Poll LLM Request Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Poll LLM Request Status": {
+      "main": [
+        [
+          {
+            "node": "Evaluate LLM Poll",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate LLM Poll": {
+      "main": [
+        [
+          {
+            "node": "Is LLM Still Pending?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is LLM Still Pending?": {
+      "main": [
+        [
+          {
+            "node": "Wait Before Poll",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Validate & Map Agent Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate & Map Agent Output": {
+      "main": [
+        [
+          {
+            "node": "Should Write Doc Artifact?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should Write Doc Artifact?": {
+      "main": [
+        [
+          {
+            "node": "Expand Artifact Writes",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Merge Execution Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Artifact via Tool Executor": {
+      "main": [
+        [
+          {
+            "node": "Merge Execution Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge Execution Output": {
+      "main": [
+        [
+          {
+            "node": "Finalize Execution Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finalize Execution Payload": {
+      "main": [
+        [
+          {
+            "node": "Renew Execution Lease",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Renew Execution Lease": {
+      "main": [
+        [
+          {
+            "node": "Generate Result ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Result ID": {
+      "main": [
+        [
+          {
+            "node": "Format Task Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expand Artifact Writes": {
+      "main": [
+        [
+          {
+            "node": "Write Artifact via Tool Executor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveExecutionProgress": false,
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "active": false,
+  "pinData": {}
+}
