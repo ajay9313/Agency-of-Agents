@@ -58,7 +58,8 @@ def generate_local_json(
                 "options": {
                     "num_ctx": budget.context_limit,
                     "num_predict": budget.max_output_tokens,
-                    "temperature": 0
+                    "temperature": 0,
+                    "repeat_penalty": 1.15
                 }
             }
         )

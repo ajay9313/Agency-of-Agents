@@ -459,7 +459,7 @@ return [{
 }];"""
 
 
-def _validate_map_output_js() -> str:
+def _validate_map_output_js(code_write_subdir: str = "repository") -> str:
     return """const assignment = $('Receive Task Assignment').first().json;
 const prep = $('Prepare Agent Execution').first().json;
 const roleSpec = prep.role_spec;
@@ -632,7 +632,7 @@ if (roleSpec.can_write_code && canPersist && Array.isArray(output.code_files)) {
     if (!cf || typeof cf.relative_path !== 'string' || typeof cf.content !== 'string') continue;
     let cleanRel = cf.relative_path.trim();
     while (cleanRel.startsWith('./')) cleanRel = cleanRel.slice(2);
-    if (cleanRel.startsWith('repository/')) cleanRel = cleanRel.slice('repository/'.length);
+    if (cleanRel.startsWith('__CODE_SUBDIR__/')) cleanRel = cleanRel.slice('__CODE_SUBDIR__/'.length);
     if (!cleanRel || cleanRel.startsWith('/') || cleanRel.includes(String.fromCharCode(92)) || cleanRel.includes(':') || cleanRel.split('/').includes('..')) {
       continue;
     }
@@ -645,7 +645,7 @@ if (roleSpec.can_write_code && canPersist && Array.isArray(output.code_files)) {
       tool_code: 'workspace.write_file',
       operation_key: `agent-code:${assignment.execution_id}:${assignment.lease_epoch}:${assignment.recipient}:${idx}`,
       arguments: {
-        subdir: 'repository',
+        subdir: '__CODE_SUBDIR__',
         relative_path: cleanRel,
         content: cf.content,
         overwrite: true
@@ -676,7 +676,7 @@ return [{
       errors: []
     }
   }
-}];"""
+}];""".replace("__CODE_SUBDIR__", code_write_subdir)
 
 
 def _expand_artifact_writes_js() -> str:
@@ -709,7 +709,7 @@ if (mapped.should_write_artifact) {
         execOut.result.written_artifacts = [];
       }
       const refPath = body.result_ref || null;
-      const artType = typeof refPath === 'string' && refPath.startsWith('repository/') ? 'code' : 'document';
+      const artType = typeof refPath === 'string' && refPath.startsWith('repository/') ? 'code' : (typeof refPath === 'string' && refPath.startsWith('tests/') ? 'test' : 'document');
       execOut.result.written_artifacts.push({
         type: artType,
         path: refPath,
@@ -817,7 +817,7 @@ def _http_headers() -> dict:
     }
 
 
-def build_workflow(workflow_code: str, workflow_name: str, agent_definitions=WAVE1_AGENT_DEFINITIONS, enable_code_writes: bool = False) -> dict:
+def build_workflow(workflow_code: str, workflow_name: str, agent_definitions=WAVE1_AGENT_DEFINITIONS, enable_code_writes: bool = False, code_write_subdir: str = "repository") -> dict:
     role_specs = _workflow_role_specs(workflow_code, agent_definitions, enable_code_writes=enable_code_writes)
 
     nodes = [
@@ -1037,7 +1037,7 @@ def build_workflow(workflow_code: str, workflow_name: str, agent_definitions=WAV
             "name": "Is LLM Still Pending?",
         },
         {
-            "parameters": {"jsCode": _validate_map_output_js()},
+            "parameters": {"jsCode": _validate_map_output_js(code_write_subdir=code_write_subdir)},
             "type": "n8n-nodes-base.code",
             "typeVersion": 2,
             "position": [2760, 120],

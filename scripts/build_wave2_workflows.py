@@ -57,7 +57,8 @@ def main() -> int:
             wf["workflow_code"],
             wf["name"],
             agent_definitions=WAVE2_AGENT_DEFINITIONS,
-            enable_code_writes=wf["workflow_code"] in ("WF-05", "WF-06", "WF-09"),
+            enable_code_writes=wf["workflow_code"] in ("WF-05", "WF-06", "WF-09", "WF-10"),
+            code_write_subdir="tests" if wf["workflow_code"] == "WF-10" else "repository",
         )
         out_path = WORKFLOWS_DIR / wf["filename"]
         out_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")

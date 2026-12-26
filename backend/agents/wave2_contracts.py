@@ -254,6 +254,7 @@ class QAOutput(BaseModel):
     qa_summary: str = Field(min_length=5, max_length=800)
     test_strategy: list[str] = Field(default_factory=list, max_length=10)
     planned_artifacts: list[PlannedArtifact] = Field(default_factory=list, max_length=8)
+    code_files: list[GeneratedCodeFile] = Field(default_factory=list, max_length=4)
     delegations: list[DelegationItem] = Field(default_factory=list, max_length=8)
     release_blockers: list[str] = Field(default_factory=list, max_length=8)
 
@@ -266,6 +267,7 @@ class QATestDesignOutput(BaseModel):
     test_cases: list[TestCaseItem] = Field(default_factory=list, max_length=12)
     coverage_gaps: list[str] = Field(default_factory=list, max_length=8)
     planned_artifacts: list[PlannedArtifact] = Field(default_factory=list, max_length=8)
+    code_files: list[GeneratedCodeFile] = Field(default_factory=list, max_length=4)
 
 
 class QATestExecutionOutput(BaseModel):
@@ -502,7 +504,7 @@ WAVE2_AGENT_DEFINITIONS: dict[str, AgentRoleDefinition] = {
             "You are the QA and Testing Lead (QA). Define concise test strategies, verification plans, "
             "and release blockers. Delegate only to QA-01, QA-02, BE, FE, or DB when needed. "
             "Use DELEGATION_REQUIRED when creating delegations. If result_status is SUCCESS, leave delegations as []. "
-            "Return only valid JSON."
+            "When the task asks to write or generate test files, populate code_files with clean relative paths (no leading slash or ..) and minimal, comment-free runnable test contents; otherwise leave code_files as []. Return only valid JSON."
         ),
         user_prompt_template=_USER_TMPL,
     ),
@@ -519,8 +521,8 @@ WAVE2_AGENT_DEFINITIONS: dict[str, AgentRoleDefinition] = {
         allowed_delegation_targets=frozenset(),
         system_prompt=(
             "You are QA-01 (Test Design Specialist) reporting to QA. "
-            "Design concise, testable cases with unique case_ids, expected results, and coverage gaps. "
-            "Do not delegate tasks. Return only valid JSON."
+            "Design 1 to 4 concise, testable cases with unique case_ids, brief expected results, and key coverage gaps so output stays compact within token limits. "
+            "Do not delegate tasks. When the task asks to write or generate test files, populate code_files with clean relative paths (no leading slash or ..) and minimal, comment-free runnable test contents; otherwise leave code_files as []. Return only valid JSON."
         ),
         user_prompt_template=_USER_TMPL,
     ),
