@@ -17,6 +17,30 @@ export function StatusBadge({
   );
 }
 
+export function PageHeader({
+  title,
+  description,
+  onOpenGuide,
+}: {
+  title: string;
+  description: string;
+  onOpenGuide?: () => void;
+}) {
+  return (
+    <div className="page-header">
+      <div>
+        <h1>{title}</h1>
+        <p>{description}</p>
+      </div>
+      {onOpenGuide && (
+        <button className="secondary small" onClick={onOpenGuide}>
+          Guide &amp; terms
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function Disclosure({
   label,
   children,

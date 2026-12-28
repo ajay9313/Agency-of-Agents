@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { fmtShortDate, gateLabel, humanizeCode, roleLabel } from "../labels";
 import type { ProjectSummary, ReportSummaryData } from "../types";
-import { Disclosure, StatusBadge } from "./ui";
+import { Disclosure, PageHeader, StatusBadge } from "./ui";
 
 interface Props {
+  onOpenGuide: () => void;
   onOpenProject: (projectId: string) => void;
 }
 
@@ -16,7 +17,7 @@ const DATASET_OPTIONS = [
   ["errors", "Errors"],
 ] as const;
 
-export function ReportsView({ onOpenProject }: Props) {
+export function ReportsView({ onOpenProject , onOpenGuide }: Props) {
   const [report, setReport] = useState<ReportSummaryData | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [projectId, setProjectId] = useState<string>("ALL");
@@ -65,6 +66,7 @@ export function ReportsView({ onOpenProject }: Props) {
 
   return (
     <div>
+      <PageHeader title="Reports" description="Completion summaries, project progress, role breakdowns, and CSV or JSON exports." onOpenGuide={onOpenGuide} />
       {error && <div className="alert">{error}</div>}
 
       <div className="card">

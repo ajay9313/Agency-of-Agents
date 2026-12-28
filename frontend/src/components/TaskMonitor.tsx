@@ -16,14 +16,15 @@ import type {
   TaskItem,
   User,
 } from "../types";
-import { Disclosure, StatusBadge } from "./ui";
+import { Disclosure, PageHeader, StatusBadge } from "./ui";
 
 interface Props {
+  onOpenGuide: () => void;
   user: User;
   onOpenProject: (projectId: string) => void;
 }
 
-export function TaskMonitor({ user, onOpenProject }: Props) {
+export function TaskMonitor({ user, onOpenProject , onOpenGuide }: Props) {
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [openExecs, setOpenExecs] = useState<OpenExecutionItem[]>([]);
   const [slots, setSlots] = useState<SlotItem[]>([]);
@@ -125,6 +126,7 @@ export function TaskMonitor({ user, onOpenProject }: Props) {
 
   return (
     <div>
+      <PageHeader title="Tasks" description="Track tasks across every project, monitor live worker runs, and retry or cancel stuck work." onOpenGuide={onOpenGuide} />
       {error && <div className="alert">{error}</div>}
       {notice && <div className="alert info">{notice}</div>}
 

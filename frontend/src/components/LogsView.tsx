@@ -9,13 +9,14 @@ import {
   resourceLabel,
 } from "../labels";
 import type { AuditLogItem, ErrorLogItem, ProjectSummary } from "../types";
-import { StatusBadge } from "./ui";
+import { PageHeader, StatusBadge } from "./ui";
 
 interface Props {
+  onOpenGuide: () => void;
   onOpenProject: (projectId: string) => void;
 }
 
-export function LogsView({ onOpenProject }: Props) {
+export function LogsView({ onOpenProject , onOpenGuide }: Props) {
   const [subTab, setSubTab] = useState<"activity" | "errors">("activity");
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
@@ -78,6 +79,7 @@ export function LogsView({ onOpenProject }: Props) {
 
   return (
     <div>
+      <PageHeader title="Activity" description="Permanent audit trail of user and system actions alongside recorded execution errors." onOpenGuide={onOpenGuide} />
       {error && <div className="alert">{error}</div>}
 
       <div className="tabs">

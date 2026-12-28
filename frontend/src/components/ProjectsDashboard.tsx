@@ -2,14 +2,15 @@ import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "../api";
 import { PROJECT_STATUS_OPTIONS, statusLabel } from "../labels";
 import type { ProjectSummary, SystemStatus, User } from "../types";
-import { Disclosure, StatusBadge } from "./ui";
+import { Disclosure, PageHeader, StatusBadge } from "./ui";
 
 interface Props {
+  onOpenGuide: () => void;
   user: User;
   onSelectProject: (projectId: string) => void;
 }
 
-export function ProjectsDashboard({ user, onSelectProject }: Props) {
+export function ProjectsDashboard({ user, onSelectProject , onOpenGuide }: Props) {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [sysStatus, setSysStatus] = useState<SystemStatus | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
@@ -84,6 +85,7 @@ export function ProjectsDashboard({ user, onSelectProject }: Props) {
 
   return (
     <div>
+      <PageHeader title="Projects" description="Overview of system status and all workspaces. Click any project card to manage its tasks, milestones, and files." onOpenGuide={onOpenGuide} />
       {error && <div className="alert">{error}</div>}
 
       {sysStatus && (

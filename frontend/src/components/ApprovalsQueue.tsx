@@ -2,9 +2,10 @@ import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "../api";
 import { APPROVAL_STATUS_OPTIONS, gateLabel, roleLabel, statusLabel } from "../labels";
 import type { ApprovalItem, ProjectSummary, TaskItem, User } from "../types";
-import { StatusBadge } from "./ui";
+import { PageHeader, StatusBadge } from "./ui";
 
 interface Props {
+  onOpenGuide: () => void;
   user: User;
   onOpenProject: (projectId: string) => void;
 }
@@ -19,7 +20,7 @@ async function sha256Hex(text: string): Promise<string> {
     .join("");
 }
 
-export function ApprovalsQueue({ user, onOpenProject }: Props) {
+export function ApprovalsQueue({ user, onOpenProject , onOpenGuide }: Props) {
   const [approvals, setApprovals] = useState<ApprovalItem[]>([]);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
@@ -118,6 +119,7 @@ export function ApprovalsQueue({ user, onOpenProject }: Props) {
 
   return (
     <div>
+      <PageHeader title="Approvals" description="Review and decide on gated actions waiting for human sign-off before agents continue." onOpenGuide={onOpenGuide} />
       {error && <div className="alert">{error}</div>}
       {notice && <div className="alert info">{notice}</div>}
 

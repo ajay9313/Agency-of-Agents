@@ -4,9 +4,11 @@ import type { User } from "../types";
 
 interface Props {
   onSuccess: (user: User) => void;
+  theme: "light" | "dark";
+  onToggleTheme: () => void;
 }
 
-export function LoginScreen({ onSuccess }: Props) {
+export function LoginScreen({ onSuccess, theme, onToggleTheme }: Props) {
   const [username, setUsername] = useState("agency_operator");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -40,7 +42,12 @@ export function LoginScreen({ onSuccess }: Props) {
   return (
     <div className="login-wrap">
       <form className="login-card" onSubmit={handleSubmit}>
-        <h1>Agency of Agents</h1>
+        <div className="space-between" style={{ marginBottom: 6 }}>
+          <h1 style={{ margin: 0 }}>Agency of Agents</h1>
+          <button type="button" className="secondary small" onClick={onToggleTheme}>
+            {theme === "light" ? "Warm Dark" : "Clean Light"}
+          </button>
+        </div>
         <p>Sign in to view projects, track work, and review approvals.</p>
 
         {error && <div className="alert">{error}</div>}
