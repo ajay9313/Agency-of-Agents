@@ -1,7 +1,8 @@
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "../api";
-import { PROJECT_STATUS_OPTIONS, statusLabel, statusTone } from "../labels";
+import { PROJECT_STATUS_OPTIONS, statusLabel } from "../labels";
 import type { ProjectSummary, SystemStatus, User } from "../types";
+import { Disclosure, StatusBadge } from "./ui";
 
 interface Props {
   user: User;
@@ -90,9 +91,10 @@ export function ProjectsDashboard({ user, onSelectProject }: Props) {
           <div className="kpi">
             <div className="kpi-label">System</div>
             <div className="kpi-val">
-              <span className={`badge ${sysStatus.dispatch_enabled ? "ok" : "warn"}`}>
-                {sysStatus.dispatch_enabled ? "Running" : "Paused"}
-              </span>
+              <StatusBadge
+                tone={sysStatus.dispatch_enabled ? "ok" : "warn"}
+                label={sysStatus.dispatch_enabled ? "Running" : "Paused"}
+              />
               {user.is_admin && (
                 <button className="secondary small" onClick={() => void toggleSystem()}>
                   {sysStatus.dispatch_enabled ? "Pause" : "Resume"}
@@ -162,9 +164,8 @@ export function ProjectsDashboard({ user, onSelectProject }: Props) {
               <textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What is this project for?" />
             </div>
 
-            <details className="disclosure" style={{ borderTop: "none", paddingTop: 0, marginTop: 0, marginBottom: 12 }}>
-              <summary>Advanced options (folders &amp; repo)</summary>
-              <div className="disclosure-body row">
+            <Disclosure label="Advanced options (folders & repo)" compact>
+              <div className="row">
                 <div className="field">
                   <label>Local folder path</label>
                   <input value={workspacePath} onChange={(e) => setWorkspacePath(e.target.value)} placeholder="Optional" />
@@ -174,7 +175,7 @@ export function ProjectsDashboard({ user, onSelectProject }: Props) {
                   <input value={repositoryPath} onChange={(e) => setRepositoryPath(e.target.value)} placeholder="Optional" />
                 </div>
               </div>
-            </details>
+            </Disclosure>
 
             <button type="submit" disabled={creating}>
               {creating ? "Creating..." : "Create project"}
@@ -192,20 +193,25 @@ export function ProjectsDashboard({ user, onSelectProject }: Props) {
           {projects.map((p) => {
             const pct = p.total_tasks > 0 ? Math.round((p.completed_tasks / p.total_tasks) * 100) : 0;
             const allDone = p.total_tasks > 0 && p.completed_tasks === p.total_tasks;
+            const badgeStatus = allDone && p.status === "CREATED" ? "COMPLETED" : p.status;
             return (
               <div key={p.project_id} className="project-card" onClick={() => onSelectProject(p.project_id)}>
                 <div className="card-head">
                   <h3>{p.name}</h3>
-                  <span className={`badge ${statusTone(allDone && p.status === "CREATED" ? "COMPLETED" : p.status)}`}>
-                    {allDone && p.status === "CREATED" ? "Done" : statusLabel(p.status)}
-                  </span>
+                  <StatusBadge status={badgeStatus} />
                 </div>
 
                 {p.description && <p className="desc">{p.description}</p>}
 
                 <div className="project-progress">
                   <div className="progress-label">
-                    <span>{p.total_tasks === 0 ? "No tasks yet" : allDone ? "All tasks done" : `${p.completed_tasks} of ${p.total_tasks} done`}</span>
+                    <span>
+                      {p.total_tasks === 0
+                        ? "No tasks yet"
+                        : allDone
+                        ? "All tasks done"
+                        : `${p.completed_tasks} of ${p.total_tasks} done`}
+                    </span>
                     {p.total_tasks > 0 && <span>{pct}%</span>}
                   </div>
                   <div className="bar-track">
@@ -215,10 +221,14 @@ export function ProjectsDashboard({ user, onSelectProject }: Props) {
 
                 {(p.active_tasks > 0 || p.pending_approvals > 0 || p.open_failures > 0 || p.artifact_count > 0) && (
                   <div className="project-signals">
-                    {p.active_tasks > 0 && <span className="badge info">{p.active_tasks} active</span>}
-                    {p.pending_approvals > 0 && <span className="badge warn">{p.pending_approvals} to review</span>}
-                    {p.open_failures > 0 && <span className="badge danger">{p.open_failures} issue{p.open_failures > 1 ? "s" : ""}</span>}
-                    {p.artifact_count > 0 && <span className="badge neutral">{p.artifact_count} file{p.artifact_count > 1 ? "s" : ""}</span>}
+                    {p.active_tasks > 0 && <StatusBadge tone="info" label={`${p.active_tasks} active`} />}
+                    {p.pending_approvals > 0 && <StatusBadge tone="warn" label={`${p.pending_approvals} to review`} />}
+                    {p.open_failures > 0 && (
+                      <StatusBadge tone="danger" label={`${p.open_failures} issue${p.open_failures > 1 ? "s" : ""}`} />
+                    )}
+                    {p.artifact_count > 0 && (
+                      <StatusBadge tone="neutral" label={`${p.artifact_count} file${p.artifact_count > 1 ? "s" : ""}`} />
+                    )}
                   </div>
                 )}
               </div>

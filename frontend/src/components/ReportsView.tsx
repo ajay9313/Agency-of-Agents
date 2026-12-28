@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
-import { fmtShortDate, gateLabel, humanizeCode, roleLabel, statusLabel, statusTone } from "../labels";
+import { fmtShortDate, gateLabel, humanizeCode, roleLabel } from "../labels";
 import type { ProjectSummary, ReportSummaryData } from "../types";
+import { Disclosure, StatusBadge } from "./ui";
 
 interface Props {
   onOpenProject: (projectId: string) => void;
@@ -148,7 +149,7 @@ export function ReportsView({ onOpenProject }: Props) {
                 report.tasks_by_status.map((item) => (
                   <div key={item.status} className="bar-row">
                     <div className="space-between" style={{ fontSize: 12 }}>
-                      <span className={`badge ${statusTone(item.status)}`}>{statusLabel(item.status)}</span>
+                      <StatusBadge status={item.status} />
                       <strong>{item.count}</strong>
                     </div>
                     <div className="bar-track">
@@ -210,7 +211,7 @@ export function ReportsView({ onOpenProject }: Props) {
                           {p.name}
                         </button>
                       </td>
-                      <td><span className={`badge ${statusTone(p.status)}`}>{statusLabel(p.status)}</span></td>
+                      <td><StatusBadge status={p.status} /></td>
                       <td>{p.completed_tasks}/{p.total_tasks}</td>
                       <td>{p.active_tasks || "?"}</td>
                       <td>{p.open_failures || "?"}</td>
@@ -222,72 +223,69 @@ export function ReportsView({ onOpenProject }: Props) {
             </div>
           </div>
 
-          <details className="card disclosure" style={{ marginTop: 0, borderTop: "1px solid var(--border)" }}>
-            <summary>More breakdowns (by role, error type &amp; daily activity)</summary>
-            <div className="disclosure-body">
-              <div className="two-col">
-                <div>
-                  <h4 style={{ marginTop: 0 }}>Work by role</h4>
-                  <table>
-                    <thead>
-                      <tr><th>Role</th><th>Total</th><th>Done</th><th>Active</th></tr>
-                    </thead>
-                    <tbody>
-                      {report.tasks_by_role.map((r) => (
-                        <tr key={r.role_code}>
-                          <td title={r.role_code}>{roleLabel(r.role_code)}</td>
-                          <td>{r.total}</td>
-                          <td>{r.completed || "?"}</td>
-                          <td>{r.active || "?"}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-
-                <div>
-                  <h4 style={{ marginTop: 0 }}>Error types</h4>
-                  <table>
-                    <thead>
-                      <tr><th>Type</th><th>Count</th><th>Open</th></tr>
-                    </thead>
-                    <tbody>
-                      {report.errors_by_category.map((e) => (
-                        <tr key={`${e.error_category}-${e.error_code}`}>
-                          <td title={e.error_code}>{humanizeCode(e.error_category)}</td>
-                          <td>{e.count}</td>
-                          <td>{e.unresolved || "?"}</td>
-                        </tr>
-                      ))}
-                      {report.errors_by_category.length === 0 && (
-                        <tr><td colSpan={3} className="muted">No errors recorded.</td></tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-
-              <h4 style={{ marginBottom: 6 }}>Daily activity</h4>
-              <div className="table-wrap">
+          <Disclosure label="More breakdowns (by role, error type & daily activity)" asCard>
+            <div className="two-col">
+              <div>
+                <h4 style={{ marginTop: 0 }}>Work by role</h4>
                 <table>
                   <thead>
-                    <tr><th>Date</th><th>Added</th><th>Done</th><th>Errors</th><th>Events</th></tr>
+                    <tr><th>Role</th><th>Total</th><th>Done</th><th>Active</th></tr>
                   </thead>
                   <tbody>
-                    {report.daily_activity.map((d) => (
-                      <tr key={d.day}>
-                        <td>{fmtShortDate(d.day)}</td>
-                        <td>{d.tasks_created || "?"}</td>
-                        <td>{d.tasks_completed || "?"}</td>
-                        <td>{d.errors_logged || "?"}</td>
-                        <td>{d.audit_events || "?"}</td>
+                    {report.tasks_by_role.map((r) => (
+                      <tr key={r.role_code}>
+                        <td title={r.role_code}>{roleLabel(r.role_code)}</td>
+                        <td>{r.total}</td>
+                        <td>{r.completed || "?"}</td>
+                        <td>{r.active || "?"}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
+
+              <div>
+                <h4 style={{ marginTop: 0 }}>Error types</h4>
+                <table>
+                  <thead>
+                    <tr><th>Type</th><th>Count</th><th>Open</th></tr>
+                  </thead>
+                  <tbody>
+                    {report.errors_by_category.map((e) => (
+                      <tr key={`${e.error_category}-${e.error_code}`}>
+                        <td title={e.error_code}>{humanizeCode(e.error_category)}</td>
+                        <td>{e.count}</td>
+                        <td>{e.unresolved || "?"}</td>
+                      </tr>
+                    ))}
+                    {report.errors_by_category.length === 0 && (
+                      <tr><td colSpan={3} className="muted">No errors recorded.</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
-          </details>
+
+            <h4 style={{ marginBottom: 6 }}>Daily activity</h4>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Date</th><th>Added</th><th>Done</th><th>Errors</th><th>Events</th></tr>
+                </thead>
+                <tbody>
+                  {report.daily_activity.map((d) => (
+                    <tr key={d.day}>
+                      <td>{fmtShortDate(d.day)}</td>
+                      <td>{d.tasks_created || "?"}</td>
+                      <td>{d.tasks_completed || "?"}</td>
+                      <td>{d.errors_logged || "?"}</td>
+                      <td>{d.audit_events || "?"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Disclosure>
         </>
       ) : null}
     </div>

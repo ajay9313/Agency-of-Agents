@@ -1,4 +1,4 @@
-import { FormEvent, useState } from "react";
+import { type FormEvent, useState } from "react";
 import { api, ApiError, setStoredToken } from "../api";
 import type { User } from "../types";
 

@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "../api";
 import {
   fmtShortDate,
@@ -8,9 +8,9 @@ import {
   requestTypeLabel,
   roleLabel,
   statusLabel,
-  statusTone,
 } from "../labels";
 import type { AgentRole, ProjectDetailData, User } from "../types";
+import { Disclosure, StatusBadge } from "./ui";
 
 interface Props {
   projectId: string;
@@ -163,7 +163,7 @@ export function ProjectDetail({ projectId, user, onBack }: Props) {
             &larr; Projects
           </button>
           <h2 style={{ margin: 0, fontSize: 20 }}>{project.name}</h2>
-          <span className={`badge ${statusTone(project.status)}`}>{statusLabel(project.status)}</span>
+          <StatusBadge status={project.status} />
         </div>
         <button className="secondary small" onClick={() => void load()}>
           Refresh
@@ -199,24 +199,21 @@ export function ProjectDetail({ projectId, user, onBack }: Props) {
             )}
           </div>
 
-          <details className="disclosure">
-            <summary>Technical details</summary>
-            <div className="disclosure-body">
-              <div className="row">
-                <div className="field">
-                  <label>Local folder path</label>
-                  <input value={editWorkspace} onChange={(e) => setEditWorkspace(e.target.value)} disabled={!user.is_admin} placeholder="Not set" />
-                </div>
-                <div className="field">
-                  <label>Repository URL</label>
-                  <input value={editRepo} onChange={(e) => setEditRepo(e.target.value)} disabled={!user.is_admin} placeholder="Not set" />
-                </div>
+          <Disclosure label="Technical details">
+            <div className="row">
+              <div className="field">
+                <label>Local folder path</label>
+                <input value={editWorkspace} onChange={(e) => setEditWorkspace(e.target.value)} disabled={!user.is_admin} placeholder="Not set" />
               </div>
-              <div className="muted">
-                ID: {project.project_id} &middot; Version: v{project.version}
+              <div className="field">
+                <label>Repository URL</label>
+                <input value={editRepo} onChange={(e) => setEditRepo(e.target.value)} disabled={!user.is_admin} placeholder="Not set" />
               </div>
             </div>
-          </details>
+            <div className="muted">
+              ID: {project.project_id} &middot; Version: v{project.version}
+            </div>
+          </Disclosure>
         </form>
       </div>
 
@@ -306,7 +303,7 @@ export function ProjectDetail({ projectId, user, onBack }: Props) {
                         {t.waiting_reason && <div className="muted">{t.waiting_reason}</div>}
                       </td>
                       <td title={t.assigned_role_code}>{roleLabel(t.assigned_role_code)}</td>
-                      <td><span className={`badge ${statusTone(t.status)}`}>{statusLabel(t.status)}</span></td>
+                      <td><StatusBadge status={t.status} /></td>
                       <td className="muted">{priorityLabel(t.priority)}</td>
                       <td>
                         <div className="row">
@@ -375,7 +372,7 @@ export function ProjectDetail({ projectId, user, onBack }: Props) {
                   <tr key={r.request_id}>
                     <td>{requestTypeLabel(r.request_type)}</td>
                     <td>{r.request_content}</td>
-                    <td><span className={`badge ${statusTone(r.status)}`}>{statusLabel(r.status)}</span></td>
+                    <td><StatusBadge status={r.status} /></td>
                   </tr>
                 ))}
                 {data.requests.length === 0 && <tr><td colSpan={3} className="muted">No requests yet.</td></tr>}
@@ -417,7 +414,7 @@ export function ProjectDetail({ projectId, user, onBack }: Props) {
                       <div className="muted">{r.requirement_code} &middot; v{r.version}</div>
                     </td>
                     <td>{r.description}</td>
-                    <td><span className={`badge ${statusTone(r.status)}`}>{statusLabel(r.status)}</span></td>
+                    <td><StatusBadge status={r.status} /></td>
                   </tr>
                 ))}
                 {data.requirements.length === 0 && <tr><td colSpan={3} className="muted">No requirements yet.</td></tr>}
@@ -466,7 +463,7 @@ export function ProjectDetail({ projectId, user, onBack }: Props) {
                           ))}
                         </select>
                       ) : (
-                        <span className={`badge ${statusTone(m.status)}`}>{statusLabel(m.status)}</span>
+                        <StatusBadge status={m.status} />
                       )}
                     </td>
                   </tr>
@@ -490,7 +487,7 @@ export function ProjectDetail({ projectId, user, onBack }: Props) {
                     <div className="muted">v{a.target_version}</div>
                   </td>
                   <td>{a.task_title || "?"}</td>
-                  <td><span className={`badge ${statusTone(a.status)}`}>{statusLabel(a.status)}</span></td>
+                  <td><StatusBadge status={a.status} /></td>
                   <td>
                     {user.is_admin && a.status === "PENDING" && (
                       <div className="row">
@@ -534,10 +531,8 @@ export function ProjectDetail({ projectId, user, onBack }: Props) {
                     <div>{f.task_title}</div>
                     <div className="muted" title={f.assigned_role_code}>{roleLabel(f.assigned_role_code)}</div>
                   </td>
-                  <td>
-                    <div>{f.error_message || f.error_code}</div>
-                  </td>
-                  <td><span className={`badge ${statusTone(f.status)}`}>{statusLabel(f.status)}</span></td>
+                  <td>{f.error_message || f.error_code}</td>
+                  <td><StatusBadge status={f.status} /></td>
                   <td>
                     {user.is_admin && ["PENDING_REVIEW", "UNDER_INVESTIGATION", "AUTHORIZED"].includes(f.status) && (
                       <div className="row">
@@ -582,7 +577,7 @@ export function ProjectDetail({ projectId, user, onBack }: Props) {
                     <div className="muted">{a.relative_path}</div>
                   </td>
                   <td title={a.created_by}>{roleLabel(a.created_by)}</td>
-                  <td><span className={`badge ${statusTone(a.validation_status)}`}>{statusLabel(a.validation_status)}</span></td>
+                  <td><StatusBadge status={a.validation_status} /></td>
                 </tr>
               ))}
               {data.artifacts.length === 0 && <tr><td colSpan={3} className="muted">No files yet.</td></tr>}

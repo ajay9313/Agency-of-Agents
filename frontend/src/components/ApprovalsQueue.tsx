@@ -1,7 +1,8 @@
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "../api";
-import { APPROVAL_STATUS_OPTIONS, gateLabel, roleLabel, statusLabel, statusTone } from "../labels";
+import { APPROVAL_STATUS_OPTIONS, gateLabel, roleLabel, statusLabel } from "../labels";
 import type { ApprovalItem, ProjectSummary, TaskItem, User } from "../types";
+import { StatusBadge } from "./ui";
 
 interface Props {
   user: User;
@@ -262,7 +263,7 @@ export function ApprovalsQueue({ user, onOpenProject }: Props) {
                       <div>Reviewer: {a.reviewer_username || "?"}</div>
                     </td>
                     <td>
-                      <span className={`badge ${statusTone(a.status)}`}>{statusLabel(a.status)}</span>
+                      <StatusBadge status={a.status} />
                       {a.decision_reason && <div className="muted">{a.decision_reason}</div>}
                     </td>
                     <td>

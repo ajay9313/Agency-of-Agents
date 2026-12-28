@@ -5,7 +5,6 @@ import {
   priorityLabel,
   roleLabel,
   statusLabel,
-  statusTone,
   TASK_STATUS_OPTIONS,
 } from "../labels";
 import type {
@@ -17,6 +16,7 @@ import type {
   TaskItem,
   User,
 } from "../types";
+import { Disclosure, StatusBadge } from "./ui";
 
 interface Props {
   user: User;
@@ -113,9 +113,7 @@ export function TaskMonitor({ user, onOpenProject }: Props) {
       await fn();
       setNotice(msg);
       await refresh();
-      if (selectedHistory) {
-        await inspectTask(selectedHistory.task.task_id);
-      }
+      if (selectedHistory) await inspectTask(selectedHistory.task.task_id);
     } catch (err) {
       setError(err instanceof ApiError ? `Could not complete action (${err.code}).` : "Action failed.");
     }
@@ -170,7 +168,7 @@ export function TaskMonitor({ user, onOpenProject }: Props) {
                   <tr key={ex.execution_id}>
                     <td>{ex.task_title}</td>
                     <td title={ex.role_code}>{roleLabel(ex.role_code)}</td>
-                    <td><span className={`badge ${statusTone(ex.state)}`}>{statusLabel(ex.state)}</span></td>
+                    <td><StatusBadge status={ex.state} /></td>
                     <td>
                       {user.is_admin && (
                         ex.task_status === "CANCELLED" ? (
@@ -294,9 +292,7 @@ export function TaskMonitor({ user, onOpenProject }: Props) {
                       <div>{roleLabel(t.assigned_role_code)}</div>
                       {t.priority >= 75 && <div className="muted">{priorityLabel(t.priority)}</div>}
                     </td>
-                    <td>
-                      <span className={`badge ${statusTone(t.status)}`}>{statusLabel(t.status)}</span>
-                    </td>
+                    <td><StatusBadge status={t.status} /></td>
                     <td className="muted">{fmtShortTime(t.updated_at || t.created_at)}</td>
                     <td>
                       <div className="row">
@@ -339,35 +335,32 @@ export function TaskMonitor({ user, onOpenProject }: Props) {
           </div>
         )}
 
-        <details className="disclosure">
-          <summary>System controls &amp; worker slots</summary>
-          <div className="disclosure-body">
-            {user.is_admin && (
-              <div className="row" style={{ marginBottom: 10 }}>
-                <button
-                  className="secondary small"
-                  onClick={() => void runAction(() => api.sweepLeases(), "Cleared stuck runs.")}
-                >
-                  Clear stuck runs
-                </button>
-                <button
-                  className="secondary small"
-                  onClick={() => void runAction(() => api.enqueueRetries(), "Started waiting retries.")}
-                >
-                  Start waiting retries
-                </button>
-              </div>
-            )}
-            <div className="slot-grid">
-              {slots.map((s) => (
-                <div key={s.slot_id} className={`slot-pill ${!s.enabled ? "disabled" : s.execution_id ? "busy" : "free"}`}>
-                  <strong>{s.slot_id}</strong>
-                  <span className="muted">{!s.enabled ? "Off" : s.execution_id ? "Busy" : "Ready"}</span>
-                </div>
-              ))}
+        <Disclosure label="System controls & worker slots">
+          {user.is_admin && (
+            <div className="row" style={{ marginBottom: 10 }}>
+              <button
+                className="secondary small"
+                onClick={() => void runAction(() => api.sweepLeases(), "Cleared stuck runs.")}
+              >
+                Clear stuck runs
+              </button>
+              <button
+                className="secondary small"
+                onClick={() => void runAction(() => api.enqueueRetries(), "Started waiting retries.")}
+              >
+                Start waiting retries
+              </button>
             </div>
+          )}
+          <div className="slot-grid">
+            {slots.map((s) => (
+              <div key={s.slot_id} className={`slot-pill ${!s.enabled ? "disabled" : s.execution_id ? "busy" : "free"}`}>
+                <strong>{s.slot_id}</strong>
+                <span className="muted">{!s.enabled ? "Off" : s.execution_id ? "Busy" : "Ready"}</span>
+              </div>
+            ))}
           </div>
-        </details>
+        </Disclosure>
       </div>
 
       {(historyLoading || selectedHistory) && (
@@ -387,67 +380,64 @@ export function TaskMonitor({ user, onOpenProject }: Props) {
               </div>
               <pre className="code-block">{selectedHistory.task.instruction}</pre>
 
-              <details className="disclosure">
-                <summary>Technical details (runs, history &amp; errors)</summary>
-                <div className="disclosure-body">
-                  <div className="muted" style={{ marginBottom: 8 }}>Task ID: {selectedHistory.task.task_id}</div>
+              <Disclosure label="Technical details (runs, history & errors)">
+                <div className="muted" style={{ marginBottom: 8 }}>Task ID: {selectedHistory.task.task_id}</div>
 
-                  {selectedHistory.leases.length > 0 && (
-                    <>
-                      <h4 style={{ margin: "10px 0 6px" }}>Runs ({selectedHistory.leases.length})</h4>
-                      <table>
-                        <thead>
-                          <tr>
-                            <th>Attempt</th>
-                            <th>Epoch</th>
-                            <th>State</th>
-                            <th>Started</th>
-                            <th>Finished</th>
+                {selectedHistory.leases.length > 0 && (
+                  <>
+                    <h4 style={{ margin: "10px 0 6px" }}>Runs ({selectedHistory.leases.length})</h4>
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Attempt</th>
+                          <th>Epoch</th>
+                          <th>State</th>
+                          <th>Started</th>
+                          <th>Finished</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {selectedHistory.leases.map((l) => (
+                          <tr key={l.execution_id}>
+                            <td>#{l.attempt}</td>
+                            <td>{l.lease_epoch}</td>
+                            <td><StatusBadge status={l.state} /></td>
+                            <td className="muted">{fmtShortTime(l.created_at)}</td>
+                            <td className="muted">{fmtShortTime(l.released_at)}</td>
                           </tr>
-                        </thead>
-                        <tbody>
-                          {selectedHistory.leases.map((l) => (
-                            <tr key={l.execution_id}>
-                              <td>#{l.attempt}</td>
-                              <td>{l.lease_epoch}</td>
-                              <td><span className={`badge ${statusTone(l.state)}`}>{statusLabel(l.state)}</span></td>
-                              <td className="muted">{fmtShortTime(l.created_at)}</td>
-                              <td className="muted">{fmtShortTime(l.released_at)}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </>
-                  )}
+                        ))}
+                      </tbody>
+                    </table>
+                  </>
+                )}
 
-                  {selectedHistory.state_history.length > 0 && (
-                    <>
-                      <h4 style={{ margin: "12px 0 6px" }}>History ({selectedHistory.state_history.length})</h4>
-                      <pre className="code-block">{JSON.stringify(selectedHistory.state_history, null, 2)}</pre>
-                    </>
-                  )}
+                {selectedHistory.state_history.length > 0 && (
+                  <>
+                    <h4 style={{ margin: "12px 0 6px" }}>History ({selectedHistory.state_history.length})</h4>
+                    <pre className="code-block">{JSON.stringify(selectedHistory.state_history, null, 2)}</pre>
+                  </>
+                )}
 
-                  {selectedHistory.errors.length > 0 && (
-                    <>
-                      <h4 style={{ margin: "12px 0 6px" }}>Errors ({selectedHistory.errors.length})</h4>
-                      <table>
-                        <thead>
-                          <tr><th>Code</th><th>Message</th><th>Time</th></tr>
-                        </thead>
-                        <tbody>
-                          {selectedHistory.errors.map((e) => (
-                            <tr key={e.error_id}>
-                              <td><strong>{e.error_code}</strong></td>
-                              <td>{e.error_message}</td>
-                              <td className="muted">{fmtShortTime(e.created_at)}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </>
-                  )}
-                </div>
-              </details>
+                {selectedHistory.errors.length > 0 && (
+                  <>
+                    <h4 style={{ margin: "12px 0 6px" }}>Errors ({selectedHistory.errors.length})</h4>
+                    <table>
+                      <thead>
+                        <tr><th>Code</th><th>Message</th><th>Time</th></tr>
+                      </thead>
+                      <tbody>
+                        {selectedHistory.errors.map((e) => (
+                          <tr key={e.error_id}>
+                            <td><strong>{e.error_code}</strong></td>
+                            <td>{e.error_message}</td>
+                            <td className="muted">{fmtShortTime(e.created_at)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </>
+                )}
+              </Disclosure>
             </div>
           )}
         </div>

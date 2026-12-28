@@ -11,6 +11,14 @@ import type { User } from "./types";
 
 type NavSection = "projects" | "tasks" | "approvals" | "reports" | "activity";
 
+const NAV_ITEMS: [NavSection, string][] = [
+  ["projects", "Projects"],
+  ["tasks", "Tasks"],
+  ["approvals", "Approvals"],
+  ["reports", "Reports"],
+  ["activity", "Activity"],
+];
+
 export function App() {
   const [user, setUser] = useState<User | null>(null);
   const [checking, setChecking] = useState(true);
@@ -53,18 +61,11 @@ export function App() {
 
   function switchSection(next: NavSection) {
     setSection(next);
-    if (next !== "projects") {
-      setSelectedProjectId(null);
-    }
+    if (next !== "projects") setSelectedProjectId(null);
   }
 
-  if (checking) {
-    return <div className="login-wrap muted">Loading...</div>;
-  }
-
-  if (!user) {
-    return <LoginScreen onSuccess={(u) => setUser(u)} />;
-  }
+  if (checking) return <div className="login-wrap muted">Loading...</div>;
+  if (!user) return <LoginScreen onSuccess={(u) => setUser(u)} />;
 
   return (
     <div>
@@ -80,15 +81,7 @@ export function App() {
             Agency of Agents
           </div>
           <nav className="topnav" aria-label="Main navigation">
-            {(
-              [
-                ["projects", "Projects"],
-                ["tasks", "Tasks"],
-                ["approvals", "Approvals"],
-                ["reports", "Reports"],
-                ["activity", "Activity"],
-              ] as [NavSection, string][]
-            ).map(([key, label]) => (
+            {NAV_ITEMS.map(([key, label]) => (
               <button
                 key={key}
                 className={`nav-btn ${section === key ? "active" : ""}`}

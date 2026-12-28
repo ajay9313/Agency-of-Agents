@@ -7,9 +7,9 @@ import {
   outcomeLabel,
   RESOURCE_TYPE_OPTIONS,
   resourceLabel,
-  statusTone,
 } from "../labels";
 import type { AuditLogItem, ErrorLogItem, ProjectSummary } from "../types";
+import { StatusBadge } from "./ui";
 
 interface Props {
   onOpenProject: (projectId: string) => void;
@@ -172,7 +172,7 @@ export function LogsView({ onOpenProject }: Props) {
                         </div>
                       </td>
                       <td>
-                        <span className={`badge ${statusTone(l.outcome)}`}>{outcomeLabel(l.outcome)}</span>
+                        <StatusBadge status={l.outcome} label={outcomeLabel(l.outcome)} />
                       </td>
                       <td>
                         {l.details ? (
@@ -231,9 +231,7 @@ export function LogsView({ onOpenProject }: Props) {
                         )}
                       </td>
                       <td>
-                        <span className={`badge ${e.resolved_at ? "ok" : "danger"}`}>
-                          {e.resolved_at ? "Resolved" : "Open"}
-                        </span>
+                        <StatusBadge tone={e.resolved_at ? "ok" : "danger"} label={e.resolved_at ? "Resolved" : "Open"} />
                       </td>
                       <td>
                         {(e.evidence || e.root_cause || e.corrective_action) ? (
