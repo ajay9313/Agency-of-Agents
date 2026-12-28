@@ -503,13 +503,19 @@ class ControlPlaneDB:
         params.append(max(1, min(limit, 200)))
         sql = f"""
             SELECT
-                a.approval_id, a.project_id, a.task_id, a.artifact_id, a.gate_code,
-                a.operation_key, a.target_version, a.target_hash, a.requested_by,
-                a.reviewer_id, a.status, a.evidence, a.decision_reason,
+                a.approval_id, a.project_id, p.name AS project_name,
+                a.task_id, a.artifact_id, a.gate_code,
+                a.operation_key, a.target_version, a.target_hash,
+                a.requested_by, u_req.username AS requested_by_username,
+                a.reviewer_id, u_rev.username AS reviewer_username,
+                a.status, a.evidence, a.decision_reason,
                 a.created_at, a.decided_at, a.expires_at, a.consumed_at,
                 t.status::TEXT AS task_status, t.assigned_role_code, t.title AS task_title
             FROM approvals.approvals a
+            LEFT JOIN projects.projects p ON p.project_id = a.project_id
             LEFT JOIN tasks.tasks t ON t.project_id = a.project_id AND t.task_id = a.task_id
+            LEFT JOIN security.users u_req ON u_req.user_id = a.requested_by
+            LEFT JOIN security.users u_rev ON u_rev.user_id = a.reviewer_id
             WHERE {' AND '.join(clauses)}
             ORDER BY a.created_at DESC
             LIMIT %s
@@ -672,3 +678,358 @@ class ControlPlaneDB:
             "SELECT execution.finalize_task_cancellation(%s, %s, %s, %s::timestamptz, %s)",
             (execution_id, lease_epoch, evidence_ref, stopped_at, actor_id),
         )
+
+    # ---- Global Task Monitoring ----
+    def list_tasks(
+        self,
+        *,
+        project_id: UUID | None = None,
+        status: str | None = None,
+        role_code: str | None = None,
+        search: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        clauses = ["1=1"]
+        params: list[Any] = []
+        if project_id:
+            clauses.append("t.project_id = %s")
+            params.append(project_id)
+        if status:
+            clauses.append("t.status::TEXT = %s")
+            params.append(status.upper())
+        if role_code:
+            clauses.append("t.assigned_role_code = %s")
+            params.append(role_code.upper())
+        if search:
+            clauses.append("(t.title ILIKE %s OR t.instruction ILIKE %s OR p.name ILIKE %s)")
+            like = f"%{search.strip()}%"
+            params.extend([like, like, like])
+        params.append(max(1, min(limit, 300)))
+        sql = f"""
+            SELECT
+                t.task_id, t.project_id, p.name AS project_name,
+                t.request_id, t.parent_task_id, t.assigned_role_code,
+                t.title, t.instruction, t.priority, t.status::TEXT AS status,
+                t.waiting_reason, t.deadline_at, t.version,
+                t.created_at, t.updated_at, t.completed_at,
+                ll.execution_id AS latest_execution_id,
+                ll.lease_epoch AS latest_lease_epoch,
+                ll.state AS latest_lease_state,
+                ll.attempt AS latest_attempt,
+                ll.owner_id AS latest_owner_id,
+                ll.heartbeat_at AS latest_heartbeat_at,
+                ll.expires_at AS latest_expires_at,
+                ll.released_at AS latest_released_at,
+                (SELECT COUNT(*) FROM execution.failed_tasks f
+                 WHERE f.task_id = t.task_id
+                   AND f.status IN ('PENDING_REVIEW','UNDER_INVESTIGATION','AUTHORIZED'))::INT AS open_failures,
+                (SELECT COUNT(*) FROM approvals.approvals a
+                 WHERE a.task_id = t.task_id AND a.status = 'PENDING')::INT AS pending_approvals
+            FROM tasks.tasks t
+            JOIN projects.projects p ON p.project_id = t.project_id
+            LEFT JOIN LATERAL (
+                SELECT l.execution_id, l.lease_epoch, l.state, l.attempt,
+                       l.owner_id, l.heartbeat_at, l.expires_at, l.released_at
+                FROM execution.leases l
+                WHERE l.task_id = t.task_id
+                ORDER BY l.created_at DESC, l.lease_epoch DESC
+                LIMIT 1
+            ) ll ON TRUE
+            WHERE {' AND '.join(clauses)}
+            ORDER BY t.updated_at DESC, t.created_at DESC
+            LIMIT %s
+        """
+        return self._fetch_all(sql, tuple(params))
+
+    def get_task_history(self, task_id: UUID) -> dict[str, Any]:
+        task = self._fetch_one(
+            """
+            SELECT
+                t.task_id, t.project_id, p.name AS project_name,
+                t.request_id, t.parent_task_id, t.assigned_role_code,
+                t.correlation_id, t.title, t.instruction, t.acceptance_criteria,
+                t.priority, t.status::TEXT AS status, t.waiting_reason,
+                t.next_eligible_at, t.deadline_at, t.version,
+                t.created_at, t.updated_at, t.completed_at
+            FROM tasks.tasks t
+            JOIN projects.projects p ON p.project_id = t.project_id
+            WHERE t.task_id = %s
+            """,
+            (task_id,),
+        )
+        if not task:
+            raise ControlPlaneDBError("TASK_NOT_FOUND")
+
+        state_history = self._fetch_all(
+            """
+            SELECT *
+            FROM tasks.state_history sh
+            WHERE sh.task_id = %s
+            ORDER BY COALESCE(
+                to_jsonb(sh)->>'created_at',
+                to_jsonb(sh)->>'changed_at',
+                to_jsonb(sh)->>'transitioned_at',
+                ''
+            ) DESC
+            LIMIT 100
+            """,
+            (task_id,),
+        )
+        leases = self._fetch_all(
+            """
+            SELECT
+                execution_id, role_code, attempt, owner_id, lease_epoch,
+                state, heartbeat_at, expires_at, created_at, released_at
+            FROM execution.leases
+            WHERE task_id = %s
+            ORDER BY created_at DESC, lease_epoch DESC
+            LIMIT 50
+            """,
+            (task_id,),
+        )
+        approvals = self.list_approvals(task_id=task_id, limit=50)
+        errors = self.list_error_logs(task_id=task_id, limit=50)
+        return {
+            "task": task,
+            "state_history": state_history,
+            "leases": leases,
+            "approvals": approvals,
+            "errors": errors,
+        }
+
+    # ---- Audit & Error Logs ----
+    def list_audit_logs(
+        self,
+        *,
+        project_id: UUID | None = None,
+        action: str | None = None,
+        resource_type: str | None = None,
+        outcome: str | None = None,
+        search: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        clauses = ["1=1"]
+        params: list[Any] = []
+        if project_id:
+            clauses.append("a.project_id = %s")
+            params.append(project_id)
+        if action:
+            clauses.append("a.action ILIKE %s")
+            params.append(f"%{action.strip()}%")
+        if resource_type:
+            clauses.append("a.resource_type = %s")
+            params.append(resource_type.upper())
+        if outcome:
+            clauses.append("a.outcome = %s")
+            params.append(outcome.upper())
+        if search:
+            clauses.append(
+                "(a.action ILIKE %s OR COALESCE(a.resource_id, '') ILIKE %s OR COALESCE(u.username, '') ILIKE %s OR COALESCE(a.details::TEXT, '') ILIKE %s)"
+            )
+            like = f"%{search.strip()}%"
+            params.extend([like, like, like, like])
+        params.append(max(1, min(limit, 500)))
+        sql = f"""
+            SELECT
+                a.audit_id, a.project_id, p.name AS project_name,
+                a.user_id, u.username, a.role_code, a.correlation_id,
+                a.action, a.resource_type, a.resource_id, a.outcome,
+                a.details, a.created_at
+            FROM security.audit_logs a
+            LEFT JOIN projects.projects p ON p.project_id = a.project_id
+            LEFT JOIN security.users u ON u.user_id = a.user_id
+            WHERE {' AND '.join(clauses)}
+            ORDER BY a.created_at DESC
+            LIMIT %s
+        """
+        return self._fetch_all(sql, tuple(params))
+
+    def list_error_logs(
+        self,
+        *,
+        project_id: UUID | None = None,
+        task_id: UUID | None = None,
+        category: str | None = None,
+        unresolved_only: bool = False,
+        search: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        clauses = ["1=1"]
+        params: list[Any] = []
+        if project_id:
+            clauses.append("e.project_id = %s")
+            params.append(project_id)
+        if task_id:
+            clauses.append("e.task_id = %s")
+            params.append(task_id)
+        if category:
+            clauses.append("e.error_category = %s")
+            params.append(category.upper())
+        if unresolved_only:
+            clauses.append("e.resolved_at IS NULL")
+        if search:
+            clauses.append(
+                "(e.error_code ILIKE %s OR e.error_message ILIKE %s OR COALESCE(e.root_cause, '') ILIKE %s OR COALESCE(t.title, '') ILIKE %s)"
+            )
+            like = f"%{search.strip()}%"
+            params.extend([like, like, like, like])
+        params.append(max(1, min(limit, 500)))
+        sql = f"""
+            SELECT
+                e.error_id, e.project_id, p.name AS project_name,
+                e.task_id, t.title AS task_title, t.assigned_role_code,
+                e.execution_id, e.correlation_id,
+                e.error_code, e.error_category, e.error_message, e.retryable,
+                e.evidence, e.root_cause, e.corrective_action,
+                e.source_workflow_id, e.source_execution_id,
+                e.created_at, e.resolved_at
+            FROM observability.errors e
+            LEFT JOIN projects.projects p ON p.project_id = e.project_id
+            LEFT JOIN tasks.tasks t ON t.project_id = e.project_id AND t.task_id = e.task_id
+            WHERE {' AND '.join(clauses)}
+            ORDER BY e.created_at DESC
+            LIMIT %s
+        """
+        return self._fetch_all(sql, tuple(params))
+
+    # ---- Operational Reports ----
+    def get_report_summary(self, *, project_id: UUID | None = None, days: int = 30) -> dict[str, Any]:
+        days = max(1, min(days, 365))
+        try:
+            with self._connect() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT
+                            (SELECT COUNT(*) FROM projects.projects WHERE (%s::uuid IS NULL OR project_id = %s::uuid))::INT AS projects,
+                            (SELECT COUNT(*) FROM tasks.tasks WHERE (%s::uuid IS NULL OR project_id = %s::uuid))::INT AS tasks,
+                            (SELECT COUNT(*) FROM tasks.tasks WHERE status = 'COMPLETED' AND (%s::uuid IS NULL OR project_id = %s::uuid))::INT AS completed_tasks,
+                            (SELECT COUNT(*) FROM tasks.tasks WHERE status IN ('PENDING','ASSIGNED','IN_PROGRESS','VALIDATING','UNDER_REVIEW') AND (%s::uuid IS NULL OR project_id = %s::uuid))::INT AS active_tasks,
+                            (SELECT COUNT(*) FROM tasks.tasks WHERE status IN ('FAILED','TIMED_OUT','BLOCKED','REJECTED') AND (%s::uuid IS NULL OR project_id = %s::uuid))::INT AS attention_tasks,
+                            (SELECT COUNT(*) FROM tasks.tasks WHERE status = 'CANCELLED' AND (%s::uuid IS NULL OR project_id = %s::uuid))::INT AS cancelled_tasks,
+                            (SELECT COUNT(*) FROM approvals.approvals WHERE status = 'PENDING' AND (%s::uuid IS NULL OR project_id = %s::uuid))::INT AS pending_approvals,
+                            (SELECT COUNT(*) FROM approvals.approvals WHERE status IN ('APPROVED','CONSUMED') AND (%s::uuid IS NULL OR project_id = %s::uuid))::INT AS approved_approvals,
+                            (SELECT COUNT(*) FROM approvals.approvals WHERE status = 'REJECTED' AND (%s::uuid IS NULL OR project_id = %s::uuid))::INT AS rejected_approvals,
+                            (SELECT COUNT(*) FROM execution.failed_tasks WHERE status IN ('PENDING_REVIEW','UNDER_INVESTIGATION','AUTHORIZED') AND (%s::uuid IS NULL OR project_id = %s::uuid))::INT AS open_failures,
+                            (SELECT COUNT(*) FROM observability.errors WHERE (%s::uuid IS NULL OR project_id = %s::uuid))::INT AS total_errors,
+                            (SELECT COUNT(*) FROM observability.errors WHERE resolved_at IS NULL AND (%s::uuid IS NULL OR project_id = %s::uuid))::INT AS unresolved_errors,
+                            (SELECT COUNT(*) FROM security.audit_logs WHERE (%s::uuid IS NULL OR project_id = %s::uuid))::INT AS audit_events,
+                            (SELECT COUNT(*) FROM artifacts.artifacts WHERE (%s::uuid IS NULL OR project_id = %s::uuid))::INT AS artifacts
+                        """,
+                        (project_id,) * 28,
+                    )
+                    totals = cur.fetchone()
+
+                    cur.execute(
+                        """
+                        SELECT status::TEXT AS status, COUNT(*)::INT AS count
+                        FROM tasks.tasks
+                        WHERE (%s::uuid IS NULL OR project_id = %s::uuid)
+                        GROUP BY status
+                        ORDER BY count DESC, status ASC
+                        """,
+                        (project_id, project_id),
+                    )
+                    tasks_by_status = list(cur.fetchall())
+
+                    cur.execute(
+                        """
+                        SELECT
+                            assigned_role_code AS role_code,
+                            COUNT(*)::INT AS total,
+                            COUNT(*) FILTER (WHERE status = 'COMPLETED')::INT AS completed,
+                            COUNT(*) FILTER (WHERE status IN ('PENDING','ASSIGNED','IN_PROGRESS','VALIDATING','UNDER_REVIEW'))::INT AS active,
+                            COUNT(*) FILTER (WHERE status IN ('FAILED','TIMED_OUT','BLOCKED','REJECTED'))::INT AS attention
+                        FROM tasks.tasks
+                        WHERE (%s::uuid IS NULL OR project_id = %s::uuid)
+                        GROUP BY assigned_role_code
+                        ORDER BY total DESC, assigned_role_code ASC
+                        """,
+                        (project_id, project_id),
+                    )
+                    tasks_by_role = list(cur.fetchall())
+
+                    cur.execute(
+                        """
+                        SELECT
+                            gate_code,
+                            COUNT(*)::INT AS total,
+                            COUNT(*) FILTER (WHERE status = 'PENDING')::INT AS pending,
+                            COUNT(*) FILTER (WHERE status IN ('APPROVED','CONSUMED'))::INT AS approved,
+                            COUNT(*) FILTER (WHERE status = 'REJECTED')::INT AS rejected,
+                            COUNT(*) FILTER (WHERE status IN ('EXPIRED','REVOKED'))::INT AS expired_or_revoked
+                        FROM approvals.approvals
+                        WHERE (%s::uuid IS NULL OR project_id = %s::uuid)
+                        GROUP BY gate_code
+                        ORDER BY gate_code ASC
+                        """,
+                        (project_id, project_id),
+                    )
+                    approvals_by_gate = list(cur.fetchall())
+
+                    cur.execute(
+                        """
+                        SELECT
+                            error_category,
+                            error_code,
+                            COUNT(*)::INT AS count,
+                            COUNT(*) FILTER (WHERE resolved_at IS NULL)::INT AS unresolved
+                        FROM observability.errors
+                        WHERE (%s::uuid IS NULL OR project_id = %s::uuid)
+                        GROUP BY error_category, error_code
+                        ORDER BY count DESC, error_category ASC
+                        LIMIT 25
+                        """,
+                        (project_id, project_id),
+                    )
+                    errors_by_category = list(cur.fetchall())
+
+                    cur.execute(
+                        """
+                        WITH days AS (
+                            SELECT generate_series(
+                                (CURRENT_DATE - make_interval(days => %s - 1))::date,
+                                CURRENT_DATE,
+                                interval '1 day'
+                            )::date AS day
+                        )
+                        SELECT
+                            d.day::TEXT AS day,
+                            (SELECT COUNT(*) FROM tasks.tasks t
+                             WHERE t.created_at::date = d.day
+                               AND (%s::uuid IS NULL OR t.project_id = %s::uuid))::INT AS tasks_created,
+                            (SELECT COUNT(*) FROM tasks.tasks t
+                             WHERE t.completed_at IS NOT NULL AND t.completed_at::date = d.day
+                               AND (%s::uuid IS NULL OR t.project_id = %s::uuid))::INT AS tasks_completed,
+                            (SELECT COUNT(*) FROM observability.errors e
+                             WHERE e.created_at::date = d.day
+                               AND (%s::uuid IS NULL OR e.project_id = %s::uuid))::INT AS errors_logged,
+                            (SELECT COUNT(*) FROM security.audit_logs al
+                             WHERE al.created_at::date = d.day
+                               AND (%s::uuid IS NULL OR al.project_id = %s::uuid))::INT AS audit_events
+                        FROM days d
+                        ORDER BY d.day ASC
+                        """,
+                        (days, project_id, project_id, project_id, project_id, project_id, project_id, project_id, project_id),
+                    )
+                    daily_activity = list(cur.fetchall())
+
+            project_health = self.list_projects(limit=100)
+            if project_id:
+                project_health = [p for p in project_health if str(p["project_id"]) == str(project_id)]
+
+            return {
+                "generated_at": datetime.now(timezone.utc).isoformat(),
+                "window_days": days,
+                "project_id": str(project_id) if project_id else None,
+                "totals": totals,
+                "tasks_by_status": tasks_by_status,
+                "tasks_by_role": tasks_by_role,
+                "approvals_by_gate": approvals_by_gate,
+                "errors_by_category": errors_by_category,
+                "project_health": project_health,
+                "daily_activity": daily_activity,
+            }
+        except Exception as exc:
+            raise sanitize_db_error(exc) from None
+

@@ -1,9 +1,14 @@
+import csv
+import io
+import json
 import os
 from typing import Any
+from pathlib import Path
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from backend.control_plane.contracts import (
     ApprovalConsumeBody,
@@ -113,6 +118,7 @@ def create_app(db: ControlPlaneDB) -> FastAPI:
         allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type"],
+        expose_headers=["Content-Disposition"],
     )
 
     def require_operator(authorization: str | None = Header(default=None)) -> dict[str, Any]:
@@ -535,6 +541,155 @@ def create_app(db: ControlPlaneDB) -> FastAPI:
             )
         except ControlPlaneDBError as exc:
             raise _map_db_error(exc) from None
+
+
+    # ---- Global Task Monitoring ----
+    @app.get("/v1/tasks")
+    def list_tasks(
+        project_id: UUID | None = Query(default=None),
+        status_filter: str | None = Query(default=None, alias="status"),
+        role_code: str | None = Query(default=None),
+        search: str | None = Query(default=None),
+        limit: int = Query(default=100, ge=1, le=300),
+        _op: dict[str, Any] = Depends(require_operator),
+    ) -> dict[str, Any]:
+        try:
+            rows = db.list_tasks(
+                project_id=project_id,
+                status=status_filter,
+                role_code=role_code,
+                search=search,
+                limit=limit,
+            )
+            return {"count": len(rows), "tasks": rows}
+        except ControlPlaneDBError as exc:
+            raise _map_db_error(exc) from None
+
+    @app.get("/v1/tasks/{task_id}/history")
+    def task_history(task_id: UUID, _op: dict[str, Any] = Depends(require_operator)) -> dict[str, Any]:
+        try:
+            return db.get_task_history(task_id)
+        except ControlPlaneDBError as exc:
+            raise _map_db_error(exc) from None
+
+    # ---- Reports & Exports ----
+    @app.get("/v1/reports/summary")
+    def report_summary(
+        project_id: UUID | None = Query(default=None),
+        days: int = Query(default=14, ge=1, le=365),
+        _op: dict[str, Any] = Depends(require_operator),
+    ) -> dict[str, Any]:
+        try:
+            return db.get_report_summary(project_id=project_id, days=days)
+        except ControlPlaneDBError as exc:
+            raise _map_db_error(exc) from None
+
+    @app.get("/v1/reports/export")
+    def report_export(
+        dataset: str = Query(default="tasks"),
+        fmt: str = Query(default="csv", alias="format"),
+        project_id: UUID | None = Query(default=None),
+        limit: int = Query(default=500, ge=1, le=500),
+        _op: dict[str, Any] = Depends(require_operator),
+    ) -> Response:
+        ds = dataset.lower().strip()
+        f = fmt.lower().strip()
+        if f not in ("csv", "json"):
+            raise HTTPException(status_code=400, detail={"error_code": "INVALID_EXPORT_FORMAT"})
+        try:
+            if ds == "projects":
+                rows = db.list_projects(limit=min(limit, 200))
+                if project_id:
+                    rows = [r for r in rows if str(r["project_id"]) == str(project_id)]
+            elif ds == "tasks":
+                rows = db.list_tasks(project_id=project_id, limit=min(limit, 300))
+            elif ds == "approvals":
+                rows = db.list_approvals(project_id=project_id, limit=min(limit, 200))
+            elif ds == "audit_logs":
+                rows = db.list_audit_logs(project_id=project_id, limit=limit)
+            elif ds == "errors":
+                rows = db.list_error_logs(project_id=project_id, limit=limit)
+            else:
+                raise HTTPException(status_code=400, detail={"error_code": "INVALID_EXPORT_DATASET"})
+        except ControlPlaneDBError as exc:
+            raise _map_db_error(exc) from None
+
+        filename = f"agency-{ds}.{f}"
+        if f == "json":
+            body = json.dumps({"dataset": ds, "count": len(rows), "rows": rows}, default=str, indent=2)
+            return Response(
+                content=body,
+                media_type="application/json",
+                headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            )
+
+        buf = io.StringIO()
+        if rows:
+            fieldnames = list(rows[0].keys())
+            writer = csv.DictWriter(buf, fieldnames=fieldnames)
+            writer.writeheader()
+            for r in rows:
+                flat = {
+                    k: (json.dumps(v, default=str) if isinstance(v, (dict, list)) else ("" if v is None else str(v)))
+                    for k, v in r.items()
+                }
+                writer.writerow(flat)
+        return Response(
+            content=buf.getvalue(),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    # ---- Audit & Error Logs ----
+    @app.get("/v1/logs/audit")
+    def audit_logs(
+        project_id: UUID | None = Query(default=None),
+        action: str | None = Query(default=None),
+        resource_type: str | None = Query(default=None),
+        outcome: str | None = Query(default=None),
+        search: str | None = Query(default=None),
+        limit: int = Query(default=100, ge=1, le=500),
+        _op: dict[str, Any] = Depends(require_operator),
+    ) -> dict[str, Any]:
+        try:
+            rows = db.list_audit_logs(
+                project_id=project_id,
+                action=action,
+                resource_type=resource_type,
+                outcome=outcome,
+                search=search,
+                limit=limit,
+            )
+            return {"count": len(rows), "logs": rows}
+        except ControlPlaneDBError as exc:
+            raise _map_db_error(exc) from None
+
+    @app.get("/v1/logs/errors")
+    def error_logs(
+        project_id: UUID | None = Query(default=None),
+        task_id: UUID | None = Query(default=None),
+        category: str | None = Query(default=None),
+        unresolved_only: bool = Query(default=False),
+        search: str | None = Query(default=None),
+        limit: int = Query(default=100, ge=1, le=500),
+        _op: dict[str, Any] = Depends(require_operator),
+    ) -> dict[str, Any]:
+        try:
+            rows = db.list_error_logs(
+                project_id=project_id,
+                task_id=task_id,
+                category=category,
+                unresolved_only=unresolved_only,
+                search=search,
+                limit=limit,
+            )
+            return {"count": len(rows), "errors": rows}
+        except ControlPlaneDBError as exc:
+            raise _map_db_error(exc) from None
+
+    frontend_dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+    if (frontend_dist / "index.html").is_file():
+        app.mount("/", StaticFiles(directory=str(frontend_dist), html=True), name="frontend-ui")
 
     return app
 
