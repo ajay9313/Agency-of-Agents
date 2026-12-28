@@ -170,3 +170,12 @@ table { width: 100%; border-collapse: collapse; font-size: 13px; }
 th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
 th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; }
 .muted { color: var(--muted); font-size: 12px; }
+
+/* Keep card status badges pinned top-right even on long titles */
+.project-card .space-between {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+.project-card .space-between .badge {
+  flex-shrink: 0;
+}
