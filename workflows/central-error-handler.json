@@ -79,7 +79,7 @@
     {
       "parameters": {
         "operation": "executeQuery",
-        "query": "SELECT execution.enqueue_authorized_retries() AS retry_check;",
+        "query": "SELECT approvals.expire_stale_approvals() AS approval_expiry;",
         "options": {}
       },
       "type": "n8n-nodes-base.postgres",
@@ -88,13 +88,13 @@
         448,
         192
       ],
-      "id": "e44dab80-b217-4f87-9f23-41de29df0a50",
-      "name": "Requeue Authorized Retries"
+      "id": "b6d9027e-6e4c-48cf-93c4-7f48b2f10531",
+      "name": "Expire Stale Approvals"
     },
     {
       "parameters": {
         "operation": "executeQuery",
-        "query": "SELECT execution.find_verifiable_test_attempt() AS candidate;",
+        "query": "SELECT execution.enqueue_authorized_retries() AS retry_check;",
         "options": {}
       },
       "type": "n8n-nodes-base.postgres",
@@ -103,8 +103,23 @@
         672,
         192
       ],
+      "id": "e44dab80-b217-4f87-9f23-41de29df0a50",
+      "name": "Requeue Authorized Retries"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT execution.find_verifiable_execution_attempt() AS candidate;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        896,
+        192
+      ],
       "id": "61dfa0c6-fb9a-404a-9245-33fa98d8968a",
-      "name": "Find Test Verification Candidate"
+      "name": "Find Verifiable Execution Attempt"
     },
     {
       "parameters": {
@@ -113,7 +128,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        896,
+        1120,
         192
       ],
       "id": "03cc767d-6e78-434b-859a-e4614728a5ef",
@@ -141,7 +156,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
       "position": [
-        1088,
+        1312,
         192
       ],
       "id": "e6ffa15a-77b7-410a-8344-b6e2f5f4efac",
@@ -170,7 +185,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
       "position": [
-        1312,
+        1536,
         192
       ],
       "id": "33df440f-57f3-412c-a921-5682ce396559",
@@ -179,12 +194,12 @@
     },
     {
       "parameters": {
-        "jsCode": "const candidate = $('Require Verification Candidate').first().json;\nconst agent = $('Read Agent Execution Status').first().json;\nconst parent = $input.first().json;\n\nif (agent.error || parent.error) {\n  throw new Error('EXECUTION_VERIFICATION_API_FAILED');\n}\n\nfunction verify(execution, expectedId, expectedWorkflow) {\n  if (\n    String(execution.id) !== String(expectedId) ||\n    String(execution.workflowId) !== String(expectedWorkflow)\n  ) {\n    throw new Error('EXECUTION_IDENTITY_MISMATCH');\n  }\n\n  return (\n    execution.status === 'success' &&\n    execution.finished === true &&\n    typeof execution.stoppedAt === 'string' &&\n    Number.isFinite(Date.parse(execution.stoppedAt))\n  );\n}\n\nconst agentVerified = verify(\n  agent,\n  candidate.agent_execution_id,\n  candidate.agent_workflow_id\n);\n\nconst parentVerified = verify(\n  parent,\n  candidate.parent_execution_id,\n  candidate.parent_workflow_id\n);\n\nif (!agentVerified || !parentVerified) {\n  return [];\n}\n\nfunction confirmation(execution) {\n  return {\n    id: String(execution.id),\n    workflowId: String(execution.workflowId),\n    status: execution.status,\n    finished: execution.finished,\n    stoppedAt: execution.stoppedAt\n  };\n}\n\nreturn [{\n  json: {\n    execution_id: candidate.execution_id,\n    lease_epoch: candidate.lease_epoch,\n    agent_confirmation: confirmation(agent),\n    parent_confirmation: confirmation(parent)\n  }\n}];"
+        "jsCode": "const candidate = $('Require Verification Candidate').first().json;\nconst agent = $('Read Agent Execution Status').first().json;\nconst parent = $input.first().json;\n\nif (agent.error || parent.error) {\n  throw new Error('EXECUTION_VERIFICATION_API_FAILED');\n}\n\nconst TERMINAL_STATUSES = new Set(['success', 'error', 'canceled', 'crashed']);\n\nfunction verify(execution, expectedId, expectedWorkflow) {\n  if (\n    String(execution.id) !== String(expectedId) ||\n    String(execution.workflowId) !== String(expectedWorkflow)\n  ) {\n    throw new Error('EXECUTION_IDENTITY_MISMATCH');\n  }\n\n  if (!TERMINAL_STATUSES.has(execution.status)) {\n    return false;\n  }\n\n  if (execution.status === 'success' && execution.finished !== true) {\n    return false;\n  }\n\n  return (\n    typeof execution.stoppedAt === 'string' &&\n    Number.isFinite(Date.parse(execution.stoppedAt))\n  );\n}\n\nconst agentVerified = verify(\n  agent,\n  candidate.agent_execution_id,\n  candidate.agent_workflow_id\n);\n\nconst parentVerified = verify(\n  parent,\n  candidate.parent_execution_id,\n  candidate.parent_workflow_id\n);\n\nif (!agentVerified || !parentVerified) {\n  return [];\n}\n\nfunction confirmation(execution) {\n  return {\n    id: String(execution.id),\n    workflowId: String(execution.workflowId),\n    status: execution.status,\n    finished: execution.finished === true,\n    stoppedAt: execution.stoppedAt\n  };\n}\n\nreturn [{\n  json: {\n    execution_id: candidate.execution_id,\n    lease_epoch: candidate.lease_epoch,\n    agent_confirmation: confirmation(agent),\n    parent_confirmation: confirmation(parent)\n  }\n}];"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1536,
+        1760,
         192
       ],
       "id": "83de534a-42da-4f19-bb65-fd9fdf04f6d9",
@@ -194,7 +209,7 @@
     {
       "parameters": {
         "operation": "executeQuery",
-        "query": "SELECT execution.finalize_verified_test(\n    $1::UUID,\n    $2::BIGINT,\n    $3::JSONB,\n    $4::JSONB\n) AS verification;",
+        "query": "SELECT execution.finalize_verified_attempt(\n    $1::UUID,\n    $2::BIGINT,\n    $3::JSONB,\n    $4::JSONB\n) AS verification;",
         "options": {
           "queryReplacement": "={{ [\n  $json.execution_id,\n  $json.lease_epoch,\n  JSON.stringify($json.agent_confirmation),\n  JSON.stringify($json.parent_confirmation)\n] }}"
         }
@@ -202,11 +217,11 @@
       "type": "n8n-nodes-base.postgres",
       "typeVersion": 2.8,
       "position": [
-        1760,
+        1984,
         192
       ],
       "id": "25d24869-3e90-45be-8196-3f3321c4942e",
-      "name": "Finalize Verified Test"
+      "name": "Finalize Verified Execution"
     }
   ],
   "connections": {
@@ -247,6 +262,17 @@
       "main": [
         [
           {
+            "node": "Expire Stale Approvals",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Expire Stale Approvals": {
+      "main": [
+        [
+          {
             "node": "Requeue Authorized Retries",
             "type": "main",
             "index": 0
@@ -258,14 +284,14 @@
       "main": [
         [
           {
-            "node": "Find Test Verification Candidate",
+            "node": "Find Verifiable Execution Attempt",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Find Test Verification Candidate": {
+    "Find Verifiable Execution Attempt": {
       "main": [
         [
           {
@@ -313,7 +339,7 @@
       "main": [
         [
           {
-            "node": "Finalize Verified Test",
+            "node": "Finalize Verified Execution",
             "type": "main",
             "index": 0
           }

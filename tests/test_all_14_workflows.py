@@ -113,3 +113,17 @@ def test_security_and_rca_workflows_are_docs_only(filename: str):
     assert len(data["nodes"]) == 24
     by_name = {n["name"]: n for n in data["nodes"]}
     assert "Expand Artifact Writes" not in by_name
+
+
+def test_wf13_supports_generalized_verification_and_approval_expiry():
+    data = json.loads((WORKFLOWS_DIR / "central-error-handler.json").read_text(encoding="utf-8"))
+    by_name = {n["name"]: n for n in data["nodes"]}
+    assert "Expire Stale Approvals" in by_name
+    assert "approvals.expire_stale_approvals()" in by_name["Expire Stale Approvals"]["parameters"]["query"]
+    assert "Find Verifiable Execution Attempt" in by_name
+    assert "execution.find_verifiable_execution_attempt()" in by_name["Find Verifiable Execution Attempt"]["parameters"]["query"]
+    assert "Finalize Verified Execution" in by_name
+    assert "execution.finalize_verified_attempt(" in by_name["Finalize Verified Execution"]["parameters"]["query"]
+    val_code = by_name["Validate Execution Completion"]["parameters"]["jsCode"]
+    for st in ("success", "error", "canceled", "crashed"):
+        assert f"'{st}'" in val_code

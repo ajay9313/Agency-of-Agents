@@ -1,4 +1,4 @@
-﻿import json, os, secrets, subprocess, sys, time, urllib.request
+import hashlib, json, os, secrets, subprocess, sys, time, urllib.request
 from pathlib import Path
 import psycopg as pg
 from psycopg import sql
@@ -12,6 +12,8 @@ LOG_DIR = SDIR / "logs"
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 PYTHON = ROOT / ".venv" / "Scripts" / "python.exe"
 PW = os.environ["PG_ADMIN_PW"]
+
+SERVICE_DB_ROLES = ("agency_llm_gateway", "agency_tool_executor", "agency_control_plane")
 
 WF_ROLES = {
     "WF-01": ["PM", "PM-01", "PM-02"],
@@ -28,6 +30,26 @@ WF_ROLES = {
     "WF-12": ["RC", "RC-01", "RC-02"],
 }
 
+
+def stop_previous_services() -> None:
+    pid_file = SDIR / "agency_service_pids.json"
+    if not pid_file.exists():
+        return
+    try:
+        pids = json.loads(pid_file.read_text(encoding="utf-8"))
+    except Exception:
+        return
+    for name, pid in pids.items():
+        if isinstance(pid, int) and pid > 0:
+            subprocess.run(
+                ["taskkill", "/PID", str(pid), "/F", "/T"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+    time.sleep(0.6)
+
+
 def load_all_tokens() -> dict[str, str]:
     wf_tokens: dict[str, str] = {}
     for fn in sorted(SDIR.glob("*bearer_tokens.json")):
@@ -41,17 +63,18 @@ def load_all_tokens() -> dict[str, str]:
             role_env[f"AGENCY_GW_CRED_{r.replace('-', '_')}"] = raw
     return role_env
 
+
 def ensure_service_db_passwords() -> dict[str, str]:
     svc_file = SDIR / "service_db_passwords.json"
     pws = json.loads(svc_file.read_text(encoding="utf-8")) if svc_file.exists() else {}
     for fn in sorted(SDIR.glob("*password*.json")):
         data = json.loads(fn.read_text(encoding="utf-8"))
-        for role in ("agency_llm_gateway", "agency_tool_executor"):
+        for role in SERVICE_DB_ROLES:
             if role in data and role not in pws:
                 pws[role] = data[role]
 
     need_sync: dict[str, str] = {}
-    for role in ("agency_llm_gateway", "agency_tool_executor"):
+    for role in SERVICE_DB_ROLES:
         candidate = pws.get(role)
         ok = False
         if candidate:
@@ -74,6 +97,62 @@ def ensure_service_db_passwords() -> dict[str, str]:
     svc_file.write_text(json.dumps(pws, indent=2) + "\n", encoding="utf-8")
     return pws
 
+
+def ensure_control_plane_operators() -> dict[str, dict]:
+    tok_file = SDIR / "control_plane_tokens.json"
+    stored = json.loads(tok_file.read_text(encoding="utf-8")) if tok_file.exists() else {}
+    profiles = (
+        ("agency_operator", True),
+        ("agency_requester", False),
+    )
+
+    with pg.connect(host="127.0.0.1", port=5432, dbname="agency_db", user="postgres", password=PW) as conn:
+        with conn.cursor() as cur:
+            for username, is_admin in profiles:
+                cur.execute(
+                    """
+                    INSERT INTO security.users (username, password_hash, is_admin, is_enabled)
+                    VALUES (%s, 'session-only-no-password-login', %s, TRUE)
+                    ON CONFLICT (username) DO UPDATE
+                    SET is_admin = EXCLUDED.is_admin, is_enabled = TRUE, updated_at = clock_timestamp()
+                    RETURNING user_id
+                    """,
+                    (username, is_admin),
+                )
+                user_id = str(cur.fetchone()[0])
+
+                existing = stored.get(username, {})
+                raw_token = existing.get("token")
+                valid = False
+                if raw_token:
+                    thash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+                    cur.execute(
+                        """
+                        SELECT 1 FROM security.sessions
+                        WHERE user_id = %s AND token_hash = %s
+                          AND revoked_at IS NULL AND expires_at > clock_timestamp() + INTERVAL '2 hours'
+                        """,
+                        (user_id, thash),
+                    )
+                    valid = cur.fetchone() is not None
+
+                if not valid:
+                    raw_token = secrets.token_urlsafe(32)
+                    thash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+                    cur.execute(
+                        """
+                        INSERT INTO security.sessions (user_id, token_hash, expires_at)
+                        VALUES (%s, %s, clock_timestamp() + INTERVAL '30 days')
+                        """,
+                        (user_id, thash),
+                    )
+                stored[username] = {"user_id": user_id, "is_admin": is_admin, "token": raw_token}
+        conn.commit()
+
+    tok_file.write_text(json.dumps(stored, indent=2) + "\n", encoding="utf-8")
+    return stored
+
+
 def wait_health(url: str, timeout: float = 20.0) -> dict:
     deadline = time.time() + timeout
     last_err = ""
@@ -87,10 +166,13 @@ def wait_health(url: str, timeout: float = 20.0) -> dict:
         time.sleep(0.5)
     raise RuntimeError(f"Health check failed for {url}: {last_err}")
 
+
 def main() -> int:
+    stop_previous_services()
     role_env = load_all_tokens()
     svc_pws = ensure_service_db_passwords()
-    print(f"=== 1. Loaded {len(role_env)} Role Bearer Tokens & Verified Service DB Roles ===")
+    operators = ensure_control_plane_operators()
+    print(f"=== 1. Loaded {len(role_env)} Role Tokens, Verified 3 Service DB Roles, & Synced {len(operators)} Operator Sessions ===")
 
     base_env = os.environ.copy()
     base_env.pop("PG_ADMIN_PW", None)
@@ -117,10 +199,19 @@ def main() -> int:
         "AGENCY_TOOL_DB_USER": "agency_tool_executor",
         "AGENCY_TOOL_DB_PASSWORD": svc_pws["agency_tool_executor"],
     }
+    cp_env = {
+        **base_env,
+        "AGENCY_CONTROL_DB_HOST": "127.0.0.1",
+        "AGENCY_CONTROL_DB_PORT": "5432",
+        "AGENCY_CONTROL_DB_NAME": "agency_db",
+        "AGENCY_CONTROL_DB_USER": "agency_control_plane",
+        "AGENCY_CONTROL_DB_PASSWORD": svc_pws["agency_control_plane"],
+    }
 
     flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
     gw_log = open(LOG_DIR / "llm_gateway.log", "ab")
     tool_log = open(LOG_DIR / "tool_executor.log", "ab")
+    cp_log = open(LOG_DIR / "control_plane.log", "ab")
 
     gw_proc = subprocess.Popen(
         [str(PYTHON), "-m", "uvicorn", "backend.llm_gateway.app:create_runtime_app", "--factory", "--host", "127.0.0.1", "--port", "8000"],
@@ -130,31 +221,32 @@ def main() -> int:
         [str(PYTHON), "-m", "uvicorn", "backend.tool_executor.app:create_runtime_app", "--factory", "--host", "127.0.0.1", "--port", "8001"],
         cwd=str(ROOT), env=tool_env, stdout=tool_log, stderr=tool_log, creationflags=flags,
     )
+    cp_proc = subprocess.Popen(
+        [str(PYTHON), "-m", "uvicorn", "backend.control_plane.app:create_runtime_app", "--factory", "--host", "127.0.0.1", "--port", "8002"],
+        cwd=str(ROOT), env=cp_env, stdout=cp_log, stderr=cp_log, creationflags=flags,
+    )
     (SDIR / "agency_service_pids.json").write_text(
-        json.dumps({"llm_gateway": gw_proc.pid, "tool_executor": tool_proc.pid}, indent=2) + "\n", encoding="utf-8"
+        json.dumps({"llm_gateway": gw_proc.pid, "tool_executor": tool_proc.pid, "control_plane": cp_proc.pid}, indent=2) + "\n",
+        encoding="utf-8",
     )
 
     gw_h = wait_health("http://127.0.0.1:8000/health")
     tool_h = wait_health("http://127.0.0.1:8001/health")
-    print(f"=== 2. Services Online ===")
+    cp_h = wait_health("http://127.0.0.1:8002/health")
+    print("=== 2. Services Online ===")
     print(f"  :8000 (pid={gw_proc.pid}) -> {gw_h}")
     print(f"  :8001 (pid={tool_proc.pid}) -> {tool_h}")
+    print(f"  :8002 (pid={cp_proc.pid}) -> {cp_h}")
 
     with pg.connect(host="127.0.0.1", port=5432, dbname="agency_db", user="postgres", password=PW) as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT enumlabel FROM pg_enum e JOIN pg_type t ON e.enumtypid=t.oid JOIN pg_namespace n ON t.typnamespace=n.oid WHERE n.nspname='tasks' AND t.typname='task_state' ORDER BY e.enumsortorder")
-            print("\n=== 3. Queue Preflight ===")
-            print("  task_state enum:", [r[0] for r in cur.fetchall()])
-            cur.execute("SELECT status FROM projects.projects WHERE project_id=%s", ("530cb192-225e-4081-8e2f-cfcd14e5ea6a",))
-            print("  ref project status:", cur.fetchone())
             cur.execute("SELECT slot_id, kind, enabled, execution_id FROM execution.slots ORDER BY slot_id")
+            print("\n=== 3. Queue Preflight ===")
             print("  slots:", cur.fetchall())
             cur.execute("SELECT state::text, COUNT(*) FROM execution.leases WHERE released_at IS NULL GROUP BY state::text")
             print("  unreleased leases:", cur.fetchall())
-            cur.execute("SELECT status::text, COUNT(*) FROM tasks.tasks WHERE status::text IN ('CREATED','QUEUED','READY','RUNNING','ASSIGNED') GROUP BY status::text")
-            print("  open/pending tasks:", cur.fetchall())
     return 0
+
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
