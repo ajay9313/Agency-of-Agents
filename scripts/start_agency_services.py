@@ -99,6 +99,9 @@ def ensure_service_db_passwords() -> dict[str, str]:
 
 
 def ensure_control_plane_operators() -> dict[str, dict]:
+    sys.path.insert(0, str(ROOT))
+    from backend.control_plane.auth import hash_password, verify_password
+
     tok_file = SDIR / "control_plane_tokens.json"
     stored = json.loads(tok_file.read_text(encoding="utf-8")) if tok_file.exists() else {}
     profiles = (
@@ -109,19 +112,38 @@ def ensure_control_plane_operators() -> dict[str, dict]:
     with pg.connect(host="127.0.0.1", port=5432, dbname="agency_db", user="postgres", password=PW) as conn:
         with conn.cursor() as cur:
             for username, is_admin in profiles:
-                cur.execute(
-                    """
-                    INSERT INTO security.users (username, password_hash, is_admin, is_enabled)
-                    VALUES (%s, 'session-only-no-password-login', %s, TRUE)
-                    ON CONFLICT (username) DO UPDATE
-                    SET is_admin = EXCLUDED.is_admin, is_enabled = TRUE, updated_at = clock_timestamp()
-                    RETURNING user_id
-                    """,
-                    (username, is_admin),
-                )
-                user_id = str(cur.fetchone()[0])
-
                 existing = stored.get(username, {})
+                raw_password = existing.get("password")
+                if not raw_password or len(str(raw_password)) < 12:
+                    raw_password = secrets.token_urlsafe(14)
+
+                cur.execute("SELECT user_id, password_hash FROM security.users WHERE username = %s", (username,))
+                row = cur.fetchone()
+                if row and verify_password(str(raw_password), str(row[1] or "")):
+                    user_id = str(row[0])
+                    cur.execute(
+                        "UPDATE security.users SET is_admin = %s, is_enabled = TRUE, failed_login_attempts = 0, locked_until = NULL, updated_at = clock_timestamp() WHERE user_id = %s",
+                        (is_admin, user_id),
+                    )
+                else:
+                    pw_hash = hash_password(str(raw_password))
+                    cur.execute(
+                        """
+                        INSERT INTO security.users (username, password_hash, is_admin, is_enabled)
+                        VALUES (%s, %s, %s, TRUE)
+                        ON CONFLICT (username) DO UPDATE
+                        SET password_hash = EXCLUDED.password_hash,
+                            is_admin = EXCLUDED.is_admin,
+                            is_enabled = TRUE,
+                            failed_login_attempts = 0,
+                            locked_until = NULL,
+                            updated_at = clock_timestamp()
+                        RETURNING user_id
+                        """,
+                        (username, pw_hash, is_admin),
+                    )
+                    user_id = str(cur.fetchone()[0])
+
                 raw_token = existing.get("token")
                 valid = False
                 if raw_token:
@@ -146,7 +168,12 @@ def ensure_control_plane_operators() -> dict[str, dict]:
                         """,
                         (user_id, thash),
                     )
-                stored[username] = {"user_id": user_id, "is_admin": is_admin, "token": raw_token}
+                stored[username] = {
+                    "user_id": user_id,
+                    "is_admin": is_admin,
+                    "password": raw_password,
+                    "token": raw_token,
+                }
         conn.commit()
 
     tok_file.write_text(json.dumps(stored, indent=2) + "\n", encoding="utf-8")

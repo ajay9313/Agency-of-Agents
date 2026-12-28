@@ -1,13 +1,17 @@
 from dataclasses import dataclass
+from datetime import date, datetime, timezone
 import hashlib
 import os
 import re
+import secrets
 from typing import Any, Mapping
 from uuid import UUID
 
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+
+from backend.control_plane.auth import verify_password
 
 
 _UPPER_CODE_RE = re.compile(r"^[A-Z][A-Z0-9_]{2,80}$")
@@ -104,6 +108,8 @@ class ControlPlaneDB:
             if not row:
                 return {}
             val = next(iter(row.values()))
+            if val is None:
+                return {}
             return val if isinstance(val, dict) else {"result": val}
         except Exception as exc:
             raise sanitize_db_error(exc) from None
@@ -117,10 +123,63 @@ class ControlPlaneDB:
         except Exception as exc:
             raise sanitize_db_error(exc) from None
 
+    def _fetch_one(self, query: str, params: tuple[Any, ...] = ()) -> dict[str, Any] | None:
+        try:
+            with self._connect() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(query, params)
+                    return cur.fetchone()
+        except Exception as exc:
+            raise sanitize_db_error(exc) from None
+
+    # ---- Auth & Sessions ----
     def authenticate_token(self, raw_token: str) -> dict[str, Any]:
         token_hash = hash_bearer_token(raw_token)
         return self._call_json("SELECT security.authenticate_operator_session(%s)", (token_hash,))
 
+    def login_with_password(self, username: str, password: str, ttl_hours: int = 12) -> dict[str, Any]:
+        candidate = self._call_json("SELECT security.get_login_candidate(%s)", (username,))
+        if not candidate:
+            self._call_json("SELECT security.record_login_failure(%s)", (username,))
+            raise ControlPlaneDBError("INVALID_CREDENTIALS")
+
+        if not candidate.get("is_enabled"):
+            raise ControlPlaneDBError("OPERATOR_DISABLED")
+
+        locked_until_raw = candidate.get("locked_until")
+        if locked_until_raw:
+            locked_until = datetime.fromisoformat(str(locked_until_raw).replace("Z", "+00:00"))
+            if locked_until > datetime.now(timezone.utc):
+                raise ControlPlaneDBError("ACCOUNT_LOCKED")
+
+        if not verify_password(password, str(candidate.get("password_hash") or "")):
+            fail_res = self._call_json("SELECT security.record_login_failure(%s)", (username,))
+            if fail_res.get("locked"):
+                raise ControlPlaneDBError("ACCOUNT_LOCKED")
+            raise ControlPlaneDBError("INVALID_CREDENTIALS")
+
+        raw_token = secrets.token_urlsafe(32)
+        token_hash = hash_bearer_token(raw_token)
+        session = self._call_json(
+            "SELECT security.create_operator_session(%s, %s, %s)",
+            (UUID(str(candidate["user_id"])), token_hash, ttl_hours),
+        )
+        return {
+            "access_token": raw_token,
+            "token_type": "bearer",
+            "session_id": session["session_id"],
+            "expires_at": session["expires_at"],
+            "user": {
+                "user_id": session["user_id"],
+                "username": session["username"],
+                "is_admin": session["is_admin"],
+            },
+        }
+
+    def logout_token(self, raw_token: str) -> dict[str, Any]:
+        return self._call_json("SELECT security.revoke_operator_session(%s)", (hash_bearer_token(raw_token),))
+
+    # ---- Status & Dispatch ----
     def get_health_summary(self) -> dict[str, Any]:
         try:
             with self._connect() as conn:
@@ -135,10 +194,13 @@ class ControlPlaneDB:
                         "SELECT COUNT(*) AS cnt FROM execution.failed_tasks WHERE status IN ('PENDING_REVIEW', 'UNDER_INVESTIGATION', 'AUTHORIZED')"
                     )
                     open_failures = cur.fetchone()["cnt"]
+                    cur.execute("SELECT COUNT(*) AS cnt FROM projects.projects")
+                    project_count = cur.fetchone()["cnt"]
             return {
                 "service": "agency-control-plane",
                 "status": "alive",
                 "dispatch_enabled": bool(dc["enabled"]) if dc else False,
+                "project_count": int(project_count),
                 "open_leases": int(open_leases),
                 "pending_approvals": int(pending_approvals),
                 "open_failures": int(open_failures),
@@ -168,6 +230,257 @@ class ControlPlaneDB:
             (enabled, reason, actor_id),
         )
 
+    def list_roles(self) -> list[dict[str, Any]]:
+        return self._fetch_all(
+            """
+            SELECT role_code, role_type, workflow_code, parent_role_code, is_enabled
+            FROM agents.roles
+            WHERE is_enabled = TRUE
+            ORDER BY workflow_code, role_code
+            """
+        )
+
+    # ---- Project Management ----
+    def list_projects(self, *, status: str | None = None, search: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+        clauses = ["1=1"]
+        params: list[Any] = []
+        if status:
+            clauses.append("p.status = %s")
+            params.append(status.upper())
+        if search:
+            clauses.append("(p.name ILIKE %s OR COALESCE(p.description, '') ILIKE %s)")
+            like = f"%{search.strip()}%"
+            params.extend([like, like])
+        params.append(max(1, min(limit, 200)))
+        sql = f"""
+            SELECT
+                p.project_id, p.name, p.description, p.status,
+                p.workspace_path, p.repository_path, p.version,
+                p.created_at, p.updated_at,
+                (SELECT COUNT(*) FROM tasks.tasks t WHERE t.project_id = p.project_id)::INT AS total_tasks,
+                (SELECT COUNT(*) FROM tasks.tasks t WHERE t.project_id = p.project_id AND t.status = 'COMPLETED')::INT AS completed_tasks,
+                (SELECT COUNT(*) FROM tasks.tasks t WHERE t.project_id = p.project_id AND t.status IN ('PENDING','ASSIGNED','IN_PROGRESS','VALIDATING','UNDER_REVIEW'))::INT AS active_tasks,
+                (SELECT COUNT(*) FROM tasks.tasks t WHERE t.project_id = p.project_id AND t.status IN ('FAILED','TIMED_OUT','BLOCKED','REJECTED'))::INT AS attention_tasks,
+                (SELECT COUNT(*) FROM approvals.approvals a WHERE a.project_id = p.project_id AND a.status = 'PENDING')::INT AS pending_approvals,
+                (SELECT COUNT(*) FROM execution.failed_tasks f WHERE f.project_id = p.project_id AND f.status IN ('PENDING_REVIEW','UNDER_INVESTIGATION','AUTHORIZED'))::INT AS open_failures,
+                (SELECT COUNT(*) FROM projects.requests r WHERE r.project_id = p.project_id)::INT AS request_count,
+                (SELECT COUNT(*) FROM projects.milestones m WHERE m.project_id = p.project_id)::INT AS milestone_count,
+                (SELECT COUNT(*) FROM artifacts.artifacts ar WHERE ar.project_id = p.project_id)::INT AS artifact_count
+            FROM projects.projects p
+            WHERE {' AND '.join(clauses)}
+            ORDER BY p.updated_at DESC, p.created_at DESC
+            LIMIT %s
+        """
+        return self._fetch_all(sql, tuple(params))
+
+    def get_project_detail(self, project_id: UUID) -> dict[str, Any]:
+        project = self._fetch_one(
+            """
+            SELECT project_id, name, description, status, workspace_path, repository_path, version, created_at, updated_at
+            FROM projects.projects
+            WHERE project_id = %s
+            """,
+            (project_id,),
+        )
+        if not project:
+            raise ControlPlaneDBError("PROJECT_NOT_FOUND")
+
+        tasks = self._fetch_all(
+            """
+            SELECT
+                t.task_id, t.project_id, t.request_id, t.parent_task_id,
+                t.assigned_role_code, t.title, t.instruction, t.priority,
+                t.status::TEXT AS status, t.waiting_reason, t.deadline_at,
+                t.version, t.created_at, t.updated_at, t.completed_at,
+                (SELECT l.execution_id FROM execution.leases l WHERE l.task_id = t.task_id AND l.released_at IS NULL ORDER BY l.lease_epoch DESC LIMIT 1) AS active_execution_id,
+                (SELECT l.lease_epoch FROM execution.leases l WHERE l.task_id = t.task_id AND l.released_at IS NULL ORDER BY l.lease_epoch DESC LIMIT 1) AS active_lease_epoch,
+                (SELECT l.state FROM execution.leases l WHERE l.task_id = t.task_id AND l.released_at IS NULL ORDER BY l.lease_epoch DESC LIMIT 1) AS active_lease_state
+            FROM tasks.tasks t
+            WHERE t.project_id = %s
+            ORDER BY t.created_at DESC
+            LIMIT 200
+            """,
+            (project_id,),
+        )
+        requests = self._fetch_all(
+            """
+            SELECT request_id, project_id, correlation_id, request_type, request_content, source_channel, idempotency_key, status, created_at, updated_at
+            FROM projects.requests
+            WHERE project_id = %s
+            ORDER BY created_at DESC
+            LIMIT 100
+            """,
+            (project_id,),
+        )
+        requirements = self._fetch_all(
+            """
+            SELECT requirement_id, project_id, request_id, requirement_code, title, description, acceptance_criteria, status, version, created_at, updated_at
+            FROM projects.requirements
+            WHERE project_id = %s
+            ORDER BY requirement_code ASC, version DESC
+            LIMIT 100
+            """,
+            (project_id,),
+        )
+        milestones = self._fetch_all(
+            """
+            SELECT milestone_id, project_id, title, description, target_date, status, completed_at, created_at, updated_at
+            FROM projects.milestones
+            WHERE project_id = %s
+            ORDER BY target_date ASC NULLS LAST, created_at DESC
+            LIMIT 100
+            """,
+            (project_id,),
+        )
+        artifacts = self._fetch_all(
+            """
+            SELECT artifact_id, project_id, task_id, artifact_type, name, relative_path, file_size_bytes, version, validation_status, created_by, created_at
+            FROM artifacts.artifacts
+            WHERE project_id = %s
+            ORDER BY created_at DESC
+            LIMIT 100
+            """,
+            (project_id,),
+        )
+        approvals = self.list_approvals(project_id=project_id, limit=100)
+        failures = self._fetch_all(
+            """
+            SELECT
+                f.failure_id, f.project_id, f.task_id, f.execution_id, f.error_code,
+                f.error_message, f.failure_details, f.status, f.redrive_count,
+                f.created_at, f.resolved_at,
+                t.status::TEXT AS task_status, t.assigned_role_code, t.title AS task_title,
+                l.attempt, l.state AS lease_state
+            FROM execution.failed_tasks f
+            JOIN tasks.tasks t ON t.project_id = f.project_id AND t.task_id = f.task_id
+            JOIN execution.leases l ON l.execution_id = f.execution_id
+            WHERE f.project_id = %s
+            ORDER BY f.created_at DESC
+            LIMIT 100
+            """,
+            (project_id,),
+        )
+        return {
+            "project": project,
+            "tasks": tasks,
+            "requests": requests,
+            "requirements": requirements,
+            "milestones": milestones,
+            "artifacts": artifacts,
+            "approvals": approvals,
+            "failures": failures,
+        }
+
+    def create_project(
+        self,
+        *,
+        name: str,
+        description: str | None,
+        workspace_path: str | None,
+        repository_path: str | None,
+        actor_id: UUID,
+    ) -> dict[str, Any]:
+        return self._call_json(
+            "SELECT projects.create_project_admin(%s, %s, %s, %s, %s)",
+            (name, description, workspace_path, repository_path, actor_id),
+        )
+
+    def update_project(
+        self,
+        *,
+        project_id: UUID,
+        name: str | None,
+        description: str | None,
+        status: str | None,
+        workspace_path: str | None,
+        repository_path: str | None,
+        actor_id: UUID,
+    ) -> dict[str, Any]:
+        return self._call_json(
+            "SELECT projects.update_project_admin(%s, %s, %s, %s, %s, %s, %s)",
+            (project_id, name, description, status, workspace_path, repository_path, actor_id),
+        )
+
+    def create_project_request(
+        self,
+        *,
+        project_id: UUID,
+        request_type: str,
+        request_content: str,
+        source_channel: str,
+        idempotency_key: str | None,
+        actor_id: UUID,
+    ) -> dict[str, Any]:
+        return self._call_json(
+            "SELECT projects.create_request_admin(%s, %s, %s, %s, %s, %s)",
+            (project_id, request_type, request_content, source_channel, idempotency_key, actor_id),
+        )
+
+    def create_requirement(
+        self,
+        *,
+        project_id: UUID,
+        requirement_code: str,
+        title: str,
+        description: str,
+        acceptance_criteria: str | None,
+        request_id: UUID | None,
+        actor_id: UUID,
+    ) -> dict[str, Any]:
+        return self._call_json(
+            "SELECT projects.create_requirement_admin(%s, %s, %s, %s, %s, %s, %s)",
+            (project_id, requirement_code, title, description, acceptance_criteria, request_id, actor_id),
+        )
+
+    def create_milestone(
+        self,
+        *,
+        project_id: UUID,
+        title: str,
+        description: str | None,
+        target_date: date | None,
+        actor_id: UUID,
+    ) -> dict[str, Any]:
+        return self._call_json(
+            "SELECT projects.create_milestone_admin(%s, %s, %s, %s, %s)",
+            (project_id, title, description, target_date, actor_id),
+        )
+
+    def update_milestone_status(self, *, milestone_id: UUID, status: str, actor_id: UUID) -> dict[str, Any]:
+        return self._call_json(
+            "SELECT projects.update_milestone_status_admin(%s, %s, %s)",
+            (milestone_id, status, actor_id),
+        )
+
+    def create_task(
+        self,
+        *,
+        project_id: UUID,
+        assigned_role_code: str,
+        title: str,
+        instruction: str,
+        priority: int,
+        request_id: UUID | None,
+        parent_task_id: UUID | None,
+        enqueue_immediately: bool,
+        actor_id: UUID,
+    ) -> dict[str, Any]:
+        return self._call_json(
+            "SELECT tasks.create_task_admin(%s, %s, %s, %s, %s::smallint, %s, %s, %s, %s)",
+            (
+                project_id,
+                assigned_role_code,
+                title,
+                instruction,
+                priority,
+                request_id,
+                parent_task_id,
+                enqueue_immediately,
+                actor_id,
+            ),
+        )
+
+    # ---- Approvals ----
     def list_approvals(
         self,
         *,
@@ -218,11 +531,7 @@ class ControlPlaneDB:
         expires_in_minutes: int,
     ) -> dict[str, Any]:
         return self._call_json(
-            """
-            SELECT approvals.request_task_approval(
-                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
-            )
-            """,
+            "SELECT approvals.request_task_approval(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 project_id,
                 task_id,
@@ -267,6 +576,7 @@ class ControlPlaneDB:
     def expire_stale_approvals(self) -> dict[str, Any]:
         return self._call_json("SELECT approvals.expire_stale_approvals()")
 
+    # ---- Recovery, Failures, Retries, Cancellation ----
     def list_open_executions(self) -> list[dict[str, Any]]:
         return self._fetch_all(
             """

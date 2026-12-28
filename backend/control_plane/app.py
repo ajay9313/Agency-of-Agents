@@ -1,7 +1,9 @@
+import os
 from typing import Any
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
 
 from backend.control_plane.contracts import (
     ApprovalConsumeBody,
@@ -10,29 +12,44 @@ from backend.control_plane.contracts import (
     ApprovalRevokeBody,
     CancelTaskBody,
     CloseFailureBody,
+    CreateMilestoneBody,
+    CreateProjectBody,
+    CreateProjectRequestBody,
+    CreateRequirementBody,
+    CreateTaskBody,
     DispatchToggleRequest,
     FinalizeCancelBody,
+    LoginRequestBody,
     RecoverExecutionBody,
     RetryTaskBody,
+    UpdateMilestoneBody,
+    UpdateProjectBody,
 )
 from backend.control_plane.db import ControlPlaneDB, ControlPlaneDBConfig, ControlPlaneDBError
 
 
 _NOT_FOUND_CODES = {
+    "PROJECT_NOT_FOUND",
+    "REQUEST_NOT_FOUND",
+    "MILESTONE_NOT_FOUND",
+    "PARENT_TASK_NOT_FOUND",
     "TASK_NOT_FOUND",
     "APPROVAL_NOT_FOUND",
     "EXECUTION_LEASE_NOT_FOUND",
     "FAILURE_RECORD_NOT_FOUND",
     "TOOL_OPERATION_NOT_FOUND",
+    "USER_NOT_FOUND",
 }
 
 _AUTH_CODES = {
     "INVALID_SESSION",
     "SESSION_EXPIRED",
     "OPERATOR_DISABLED",
+    "INVALID_CREDENTIALS",
 }
 
 _CONFLICT_CODES = {
+    "PROJECT_PATH_ALREADY_EXISTS",
     "SEPARATION_OF_DUTIES_VIOLATION",
     "APPROVAL_ALREADY_PENDING",
     "APPROVAL_NOT_PENDING",
@@ -56,6 +73,8 @@ _CONFLICT_CODES = {
 
 def _map_db_error(exc: ControlPlaneDBError) -> HTTPException:
     code = exc.code
+    if code == "ACCOUNT_LOCKED":
+        return HTTPException(status_code=423, detail={"error_code": code})
     if code in _AUTH_CODES:
         return HTTPException(status_code=401, detail={"error_code": code})
     if code in ("CONTROL_DB_INSUFFICIENT_PRIVILEGE", "ADMIN_REQUIRED"):
@@ -71,15 +90,33 @@ def _map_db_error(exc: ControlPlaneDBError) -> HTTPException:
     return HTTPException(status_code=500, detail={"error_code": code})
 
 
+def _extract_bearer(authorization: str | None) -> str:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail={"error_code": "MISSING_BEARER_TOKEN"})
+    raw_token = authorization[len("Bearer "):].strip()
+    if not raw_token:
+        raise HTTPException(status_code=401, detail={"error_code": "MISSING_BEARER_TOKEN"})
+    return raw_token
+
+
 def create_app(db: ControlPlaneDB) -> FastAPI:
-    app = FastAPI(title="Agency Control Plane", version="1.0.0")
+    app = FastAPI(title="Agency Control Plane & Project Management API", version="1.1.0")
+
+    raw_origins = os.environ.get(
+        "AGENCY_CORS_ORIGINS",
+        "http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:4173,http://localhost:4173",
+    )
+    origins = [o.strip() for o in raw_origins.split(",") if o.strip()]
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
 
     def require_operator(authorization: str | None = Header(default=None)) -> dict[str, Any]:
-        if not authorization or not authorization.startswith("Bearer "):
-            raise HTTPException(status_code=401, detail={"error_code": "MISSING_BEARER_TOKEN"})
-        raw_token = authorization[len("Bearer "):].strip()
-        if not raw_token:
-            raise HTTPException(status_code=401, detail={"error_code": "MISSING_BEARER_TOKEN"})
+        raw_token = _extract_bearer(authorization)
         try:
             return db.authenticate_token(raw_token)
         except ControlPlaneDBError as exc:
@@ -97,6 +134,35 @@ def create_app(db: ControlPlaneDB) -> FastAPI:
         except ControlPlaneDBError as exc:
             raise _map_db_error(exc) from None
 
+    # ---- Auth ----
+    @app.post("/v1/auth/login")
+    def login(body: LoginRequestBody) -> dict[str, Any]:
+        try:
+            return db.login_with_password(body.username, body.password, body.ttl_hours)
+        except ControlPlaneDBError as exc:
+            raise _map_db_error(exc) from None
+
+    @app.post("/v1/auth/logout")
+    def logout(authorization: str | None = Header(default=None)) -> dict[str, Any]:
+        raw_token = _extract_bearer(authorization)
+        try:
+            return db.logout_token(raw_token)
+        except ControlPlaneDBError as exc:
+            raise _map_db_error(exc) from None
+
+    @app.get("/v1/auth/me")
+    def me(op: dict[str, Any] = Depends(require_operator)) -> dict[str, Any]:
+        return {
+            "session_id": op["session_id"],
+            "expires_at": op["expires_at"],
+            "user": {
+                "user_id": op["user_id"],
+                "username": op["username"],
+                "is_admin": op["is_admin"],
+            },
+        }
+
+    # ---- Status, Dispatch & Roles ----
     @app.get("/v1/status")
     def status(_op: dict[str, Any] = Depends(require_operator)) -> dict[str, Any]:
         try:
@@ -108,6 +174,157 @@ def create_app(db: ControlPlaneDB) -> FastAPI:
     def set_dispatch(body: DispatchToggleRequest, op: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
         try:
             return db.set_dispatch_enabled(body.enabled, body.reason, UUID(op["user_id"]))
+        except ControlPlaneDBError as exc:
+            raise _map_db_error(exc) from None
+
+    @app.get("/v1/roles")
+    def list_roles(_op: dict[str, Any] = Depends(require_operator)) -> dict[str, Any]:
+        try:
+            roles = db.list_roles()
+            return {"count": len(roles), "roles": roles}
+        except ControlPlaneDBError as exc:
+            raise _map_db_error(exc) from None
+
+    # ---- Project Management ----
+    @app.get("/v1/projects")
+    def list_projects(
+        status_filter: str | None = Query(default=None, alias="status"),
+        search: str | None = Query(default=None),
+        limit: int = Query(default=100, ge=1, le=200),
+        _op: dict[str, Any] = Depends(require_operator),
+    ) -> dict[str, Any]:
+        try:
+            rows = db.list_projects(status=status_filter, search=search, limit=limit)
+            return {"count": len(rows), "projects": rows}
+        except ControlPlaneDBError as exc:
+            raise _map_db_error(exc) from None
+
+    @app.post("/v1/projects", status_code=201)
+    def create_project(body: CreateProjectBody, op: dict[str, Any] = Depends(require_admin)) -> dict[str, Any]:
+        try:
+            return db.create_project(
+                name=body.name,
+                description=body.description,
+                workspace_path=body.workspace_path,
+                repository_path=body.repository_path,
+                actor_id=UUID(op["user_id"]),
+            )
+        except ControlPlaneDBError as exc:
+            raise _map_db_error(exc) from None
+
+    @app.get("/v1/projects/{project_id}")
+    def get_project(project_id: UUID, _op: dict[str, Any] = Depends(require_operator)) -> dict[str, Any]:
+        try:
+            return db.get_project_detail(project_id)
+        except ControlPlaneDBError as exc:
+            raise _map_db_error(exc) from None
+
+    @app.patch("/v1/projects/{project_id}")
+    def update_project(
+        project_id: UUID,
+        body: UpdateProjectBody,
+        op: dict[str, Any] = Depends(require_admin),
+    ) -> dict[str, Any]:
+        try:
+            return db.update_project(
+                project_id=project_id,
+                name=body.name,
+                description=body.description,
+                status=body.status,
+                workspace_path=body.workspace_path,
+                repository_path=body.repository_path,
+                actor_id=UUID(op["user_id"]),
+            )
+        except ControlPlaneDBError as exc:
+            raise _map_db_error(exc) from None
+
+    @app.post("/v1/projects/{project_id}/requests", status_code=201)
+    def create_project_request(
+        project_id: UUID,
+        body: CreateProjectRequestBody,
+        op: dict[str, Any] = Depends(require_operator),
+    ) -> dict[str, Any]:
+        try:
+            return db.create_project_request(
+                project_id=project_id,
+                request_type=body.request_type,
+                request_content=body.request_content,
+                source_channel=body.source_channel,
+                idempotency_key=body.idempotency_key,
+                actor_id=UUID(op["user_id"]),
+            )
+        except ControlPlaneDBError as exc:
+            raise _map_db_error(exc) from None
+
+    @app.post("/v1/projects/{project_id}/requirements", status_code=201)
+    def create_requirement(
+        project_id: UUID,
+        body: CreateRequirementBody,
+        op: dict[str, Any] = Depends(require_admin),
+    ) -> dict[str, Any]:
+        try:
+            return db.create_requirement(
+                project_id=project_id,
+                requirement_code=body.requirement_code,
+                title=body.title,
+                description=body.description,
+                acceptance_criteria=body.acceptance_criteria,
+                request_id=body.request_id,
+                actor_id=UUID(op["user_id"]),
+            )
+        except ControlPlaneDBError as exc:
+            raise _map_db_error(exc) from None
+
+    @app.post("/v1/projects/{project_id}/milestones", status_code=201)
+    def create_milestone(
+        project_id: UUID,
+        body: CreateMilestoneBody,
+        op: dict[str, Any] = Depends(require_admin),
+    ) -> dict[str, Any]:
+        try:
+            return db.create_milestone(
+                project_id=project_id,
+                title=body.title,
+                description=body.description,
+                target_date=body.target_date,
+                actor_id=UUID(op["user_id"]),
+            )
+        except ControlPlaneDBError as exc:
+            raise _map_db_error(exc) from None
+
+    @app.patch("/v1/milestones/{milestone_id}")
+    def update_milestone(
+        milestone_id: UUID,
+        body: UpdateMilestoneBody,
+        op: dict[str, Any] = Depends(require_admin),
+    ) -> dict[str, Any]:
+        try:
+            return db.update_milestone_status(
+                milestone_id=milestone_id,
+                status=body.status,
+                actor_id=UUID(op["user_id"]),
+            )
+        except ControlPlaneDBError as exc:
+            raise _map_db_error(exc) from None
+
+    @app.post("/v1/projects/{project_id}/tasks", status_code=201)
+    def create_task(
+        project_id: UUID,
+        body: CreateTaskBody,
+        op: dict[str, Any] = Depends(require_admin),
+    ) -> dict[str, Any]:
+        try:
+            return db.create_task(
+                project_id=project_id,
+                assigned_role_code=body.assigned_role_code,
+                title=body.title,
+                instruction=body.instruction,
+                priority=body.priority,
+                request_id=body.request_id,
+                parent_task_id=body.parent_task_id,
+                enqueue_immediately=body.enqueue_immediately,
+                actor_id=UUID(op["user_id"]),
+            )
         except ControlPlaneDBError as exc:
             raise _map_db_error(exc) from None
 
