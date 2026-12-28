@@ -23,14 +23,14 @@ export function LoginScreen({ onSuccess }: Props) {
     } catch (err) {
       if (err instanceof ApiError) {
         if (err.code === "ACCOUNT_LOCKED") {
-          setError("Account is temporarily locked due to repeated failed login attempts. Try again later.");
+          setError("Too many failed attempts. Please wait a few minutes and try again.");
         } else if (err.code === "INVALID_CREDENTIALS") {
-          setError("Invalid username or password.");
+          setError("Incorrect username or password.");
         } else {
-          setError(`Sign-in failed (${err.code}).`);
+          setError("Could not sign in. Please try again.");
         }
       } else {
-        setError("Could not reach the Control Plane API on http://127.0.0.1:8002.");
+        setError("Server is unreachable right now. Make sure the app is running.");
       }
     } finally {
       setBusy(false);
@@ -41,7 +41,7 @@ export function LoginScreen({ onSuccess }: Props) {
     <div className="login-wrap">
       <form className="login-card" onSubmit={handleSubmit}>
         <h1>Agency of Agents</h1>
-        <p>Sign in with your operator account to manage projects, tasks, and governance gates.</p>
+        <p>Sign in to view projects, track work, and review approvals.</p>
 
         {error && <div className="alert">{error}</div>}
 
@@ -69,7 +69,7 @@ export function LoginScreen({ onSuccess }: Props) {
         </div>
 
         <button type="submit" disabled={busy} style={{ width: "100%", marginTop: 6 }}>
-          {busy ? "Signing in..." : "Sign In"}
+          {busy ? "Signing in..." : "Sign in"}
         </button>
       </form>
     </div>

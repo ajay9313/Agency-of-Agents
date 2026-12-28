@@ -9,7 +9,7 @@ import { ReportsView } from "./components/ReportsView";
 import { TaskMonitor } from "./components/TaskMonitor";
 import type { User } from "./types";
 
-type NavSection = "projects" | "tasks" | "approvals" | "reports" | "logs";
+type NavSection = "projects" | "tasks" | "approvals" | "reports" | "activity";
 
 export function App() {
   const [user, setUser] = useState<User | null>(null);
@@ -37,7 +37,7 @@ export function App() {
     try {
       await api.logout();
     } catch {
-      // Ignore network errors on logout
+      // Ignore network errors on sign-out
     } finally {
       setStoredToken(null);
       setSelectedProjectId(null);
@@ -59,7 +59,7 @@ export function App() {
   }
 
   if (checking) {
-    return <div className="login-wrap muted">Verifying operator session...</div>;
+    return <div className="login-wrap muted">Loading...</div>;
   }
 
   if (!user) {
@@ -77,16 +77,16 @@ export function App() {
               setSection("projects");
             }}
           >
-            Agency of Agents &middot; Control Plane
+            Agency of Agents
           </div>
-          <nav className="topnav" aria-label="Primary navigation">
+          <nav className="topnav" aria-label="Main navigation">
             {(
               [
                 ["projects", "Projects"],
-                ["tasks", "Task Monitor"],
+                ["tasks", "Tasks"],
                 ["approvals", "Approvals"],
                 ["reports", "Reports"],
-                ["logs", "Logs"],
+                ["activity", "Activity"],
               ] as [NavSection, string][]
             ).map(([key, label]) => (
               <button
@@ -101,11 +101,11 @@ export function App() {
         </div>
 
         <div className="topbar-right">
-          <span>
-            {user.username} ({user.is_admin ? "Admin" : "Operator"})
+          <span className="role-chip" title={`Signed in as ${user.username}`}>
+            {user.is_admin ? "Admin" : "Member"}
           </span>
-          <button className="secondary" onClick={() => void handleLogout()}>
-            Sign Out
+          <button className="secondary small" onClick={() => void handleLogout()}>
+            Sign out
           </button>
         </div>
       </header>
@@ -125,7 +125,7 @@ export function App() {
         {section === "tasks" && <TaskMonitor user={user} onOpenProject={openProject} />}
         {section === "approvals" && <ApprovalsQueue user={user} onOpenProject={openProject} />}
         {section === "reports" && <ReportsView onOpenProject={openProject} />}
-        {section === "logs" && <LogsView onOpenProject={openProject} />}
+        {section === "activity" && <LogsView onOpenProject={openProject} />}
       </main>
     </div>
   );

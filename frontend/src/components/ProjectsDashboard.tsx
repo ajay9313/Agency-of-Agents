@@ -1,13 +1,12 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "../api";
+import { PROJECT_STATUS_OPTIONS, statusLabel, statusTone } from "../labels";
 import type { ProjectSummary, SystemStatus, User } from "../types";
 
 interface Props {
   user: User;
   onSelectProject: (projectId: string) => void;
 }
-
-const STATUSES = ["ALL", "CREATED", "ACTIVE", "PAUSED", "COMPLETED", "ARCHIVED"] as const;
 
 export function ProjectsDashboard({ user, onSelectProject }: Props) {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
@@ -35,7 +34,7 @@ export function ProjectsDashboard({ user, onSelectProject }: Props) {
       setProjects(projRes.projects);
       setSysStatus(stRes);
     } catch (err) {
-      setError(err instanceof ApiError ? `Failed to load dashboard (${err.code})` : "Failed to load dashboard.");
+      setError(err instanceof ApiError ? "Could not load projects right now." : "Server is unreachable.");
     } finally {
       setLoading(false);
     }
@@ -63,22 +62,22 @@ export function ProjectsDashboard({ user, onSelectProject }: Props) {
       setShowCreate(false);
       onSelectProject(created.project_id);
     } catch (err) {
-      setError(err instanceof ApiError ? `Create failed (${err.code})` : "Create project failed.");
+      setError(err instanceof ApiError ? `Could not create project (${err.code}).` : "Could not create project.");
     } finally {
       setCreating(false);
     }
   }
 
-  async function toggleDispatch() {
+  async function toggleSystem() {
     if (!sysStatus) return;
     const next = !sysStatus.dispatch_enabled;
-    const reason = window.prompt(next ? "Reason to enable dispatch:" : "Reason to pause dispatch:", "Operator UI toggle");
+    const reason = window.prompt(next ? "Note for resuming:" : "Note for pausing:", "Updated from dashboard");
     if (!reason) return;
     try {
       await api.setDispatch(next, reason);
       await refresh();
-    } catch (err) {
-      setError(err instanceof ApiError ? `Dispatch update failed (${err.code})` : "Dispatch update failed.");
+    } catch {
+      setError("Could not update system state.");
     }
   }
 
@@ -89,13 +88,13 @@ export function ProjectsDashboard({ user, onSelectProject }: Props) {
       {sysStatus && (
         <div className="kpi-grid">
           <div className="kpi">
-            <div className="kpi-label">Dispatch</div>
-            <div className="kpi-val" style={{ display: "flex", alignItems: "center", gap: 10 }}>
-              <span className={`badge ${sysStatus.dispatch_enabled ? "ACTIVE" : "PAUSED"}`}>
-                {sysStatus.dispatch_enabled ? "ENABLED" : "PAUSED"}
+            <div className="kpi-label">System</div>
+            <div className="kpi-val">
+              <span className={`badge ${sysStatus.dispatch_enabled ? "ok" : "warn"}`}>
+                {sysStatus.dispatch_enabled ? "Running" : "Paused"}
               </span>
               {user.is_admin && (
-                <button className="secondary" onClick={toggleDispatch} style={{ padding: "4px 8px", fontSize: 11 }}>
+                <button className="secondary small" onClick={() => void toggleSystem()}>
                   {sysStatus.dispatch_enabled ? "Pause" : "Resume"}
                 </button>
               )}
@@ -105,16 +104,16 @@ export function ProjectsDashboard({ user, onSelectProject }: Props) {
             <div className="kpi-label">Projects</div>
             <div className="kpi-val">{sysStatus.project_count}</div>
           </div>
-          <div className="kpi">
-            <div className="kpi-label">Open Leases</div>
+          <div className="kpi" title="Currently active worker runs">
+            <div className="kpi-label">Running now</div>
             <div className="kpi-val">{sysStatus.open_leases}</div>
           </div>
           <div className="kpi">
-            <div className="kpi-label">Pending Approvals</div>
+            <div className="kpi-label">Approvals</div>
             <div className="kpi-val">{sysStatus.pending_approvals}</div>
           </div>
           <div className="kpi">
-            <div className="kpi-label">Open Failures</div>
+            <div className="kpi-label">Issues</div>
             <div className="kpi-val">{sysStatus.open_failures}</div>
           </div>
         </div>
@@ -124,19 +123,20 @@ export function ProjectsDashboard({ user, onSelectProject }: Props) {
         <div className="space-between" style={{ marginBottom: showCreate ? 16 : 0 }}>
           <div className="row" style={{ flex: 1 }}>
             <input
-              placeholder="Search projects by name or description..."
+              placeholder="Search projects..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              style={{ maxWidth: 320 }}
+              style={{ maxWidth: 300 }}
             />
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              style={{ maxWidth: 170 }}
+              style={{ maxWidth: 165 }}
             >
-              {STATUSES.map((s) => (
+              <option value="ALL">All statuses</option>
+              {PROJECT_STATUS_OPTIONS.map((s) => (
                 <option key={s} value={s}>
-                  Status: {s}
+                  {statusLabel(s)}
                 </option>
               ))}
             </select>
@@ -146,33 +146,38 @@ export function ProjectsDashboard({ user, onSelectProject }: Props) {
           </div>
           {user.is_admin && (
             <button onClick={() => setShowCreate((v) => !v)}>
-              {showCreate ? "Close Form" : "+ New Project"}
+              {showCreate ? "Close" : "+ New project"}
             </button>
           )}
         </div>
 
         {showCreate && (
           <form onSubmit={handleCreate} style={{ borderTop: "1px solid var(--border)", paddingTop: 16 }}>
-            <div className="row">
-              <div className="field">
-                <label>Project Name *</label>
-                <input value={name} onChange={(e) => setName(e.target.value)} required minLength={2} />
-              </div>
-              <div className="field">
-                <label>Workspace Path (optional)</label>
-                <input value={workspacePath} onChange={(e) => setWorkspacePath(e.target.value)} placeholder="E:/Agency-of-Agents/projects/..." />
-              </div>
-              <div className="field">
-                <label>Repository Path (optional)</label>
-                <input value={repositoryPath} onChange={(e) => setRepositoryPath(e.target.value)} placeholder="https://github.com/..." />
-              </div>
+            <div className="field">
+              <label>Name *</label>
+              <input value={name} onChange={(e) => setName(e.target.value)} required minLength={2} placeholder="e.g. Website redesign" />
             </div>
             <div className="field">
-              <label>Description</label>
-              <textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Project scope and objectives..." />
+              <label>Summary</label>
+              <textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What is this project for?" />
             </div>
+
+            <details className="disclosure" style={{ borderTop: "none", paddingTop: 0, marginTop: 0, marginBottom: 12 }}>
+              <summary>Advanced options (folders &amp; repo)</summary>
+              <div className="disclosure-body row">
+                <div className="field">
+                  <label>Local folder path</label>
+                  <input value={workspacePath} onChange={(e) => setWorkspacePath(e.target.value)} placeholder="Optional" />
+                </div>
+                <div className="field">
+                  <label>Repository URL</label>
+                  <input value={repositoryPath} onChange={(e) => setRepositoryPath(e.target.value)} placeholder="Optional" />
+                </div>
+              </div>
+            </details>
+
             <button type="submit" disabled={creating}>
-              {creating ? "Creating..." : "Create Project"}
+              {creating ? "Creating..." : "Create project"}
             </button>
           </form>
         )}
@@ -181,27 +186,44 @@ export function ProjectsDashboard({ user, onSelectProject }: Props) {
       {loading ? (
         <div className="card muted">Loading projects...</div>
       ) : projects.length === 0 ? (
-        <div className="card muted">No projects match the current filter.</div>
+        <div className="card muted">No projects found.</div>
       ) : (
         <div className="project-grid">
-          {projects.map((p) => (
-            <div key={p.project_id} className="project-card" onClick={() => onSelectProject(p.project_id)}>
-              <div className="space-between">
-                <h3>{p.name}</h3>
-                <span className={`badge ${p.status}`}>{p.status}</span>
+          {projects.map((p) => {
+            const pct = p.total_tasks > 0 ? Math.round((p.completed_tasks / p.total_tasks) * 100) : 0;
+            const allDone = p.total_tasks > 0 && p.completed_tasks === p.total_tasks;
+            return (
+              <div key={p.project_id} className="project-card" onClick={() => onSelectProject(p.project_id)}>
+                <div className="card-head">
+                  <h3>{p.name}</h3>
+                  <span className={`badge ${statusTone(allDone && p.status === "CREATED" ? "COMPLETED" : p.status)}`}>
+                    {allDone && p.status === "CREATED" ? "Done" : statusLabel(p.status)}
+                  </span>
+                </div>
+
+                {p.description && <p className="desc">{p.description}</p>}
+
+                <div className="project-progress">
+                  <div className="progress-label">
+                    <span>{p.total_tasks === 0 ? "No tasks yet" : allDone ? "All tasks done" : `${p.completed_tasks} of ${p.total_tasks} done`}</span>
+                    {p.total_tasks > 0 && <span>{pct}%</span>}
+                  </div>
+                  <div className="bar-track">
+                    <div className={`bar-fill ${allDone ? "ok" : ""}`} style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+
+                {(p.active_tasks > 0 || p.pending_approvals > 0 || p.open_failures > 0 || p.artifact_count > 0) && (
+                  <div className="project-signals">
+                    {p.active_tasks > 0 && <span className="badge info">{p.active_tasks} active</span>}
+                    {p.pending_approvals > 0 && <span className="badge warn">{p.pending_approvals} to review</span>}
+                    {p.open_failures > 0 && <span className="badge danger">{p.open_failures} issue{p.open_failures > 1 ? "s" : ""}</span>}
+                    {p.artifact_count > 0 && <span className="badge neutral">{p.artifact_count} file{p.artifact_count > 1 ? "s" : ""}</span>}
+                  </div>
+                )}
               </div>
-              <div className="muted" style={{ marginTop: 4 }}>
-                {p.description || "No description provided."}
-              </div>
-              <div className="project-meta">
-                <span>Tasks: {p.completed_tasks}/{p.total_tasks}</span>
-                <span>Active: {p.active_tasks}</span>
-                <span>Approvals: {p.pending_approvals}</span>
-                <span>Failures: {p.open_failures}</span>
-                <span>Artifacts: {p.artifact_count}</span>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

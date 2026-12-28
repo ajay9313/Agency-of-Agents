@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "../api";
+import {
+  fmtShortTime,
+  priorityLabel,
+  roleLabel,
+  statusLabel,
+  statusTone,
+  TASK_STATUS_OPTIONS,
+} from "../labels";
 import type {
   AgentRole,
   OpenExecutionItem,
@@ -13,28 +21,6 @@ import type {
 interface Props {
   user: User;
   onOpenProject: (projectId: string) => void;
-}
-
-const TASK_STATUSES = [
-  "ALL",
-  "CREATED",
-  "PENDING",
-  "ASSIGNED",
-  "IN_PROGRESS",
-  "VALIDATING",
-  "UNDER_REVIEW",
-  "COMPLETED",
-  "BLOCKED",
-  "FAILED",
-  "TIMED_OUT",
-  "REJECTED",
-  "CANCELLED",
-];
-
-function fmtTime(iso: string | null | undefined): string {
-  if (!iso) return "?";
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
 }
 
 export function TaskMonitor({ user, onOpenProject }: Props) {
@@ -84,8 +70,8 @@ export function TaskMonitor({ user, onOpenProject }: Props) {
       setTasks(tRes.tasks);
       setOpenExecs(eRes.executions);
       setSlots(stRes.slots || []);
-    } catch (err) {
-      setError(err instanceof ApiError ? `Failed to load tasks (${err.code})` : "Failed to load task monitor.");
+    } catch {
+      setError("Could not load tasks right now.");
     } finally {
       setLoading(false);
     }
@@ -113,8 +99,8 @@ export function TaskMonitor({ user, onOpenProject }: Props) {
     try {
       const hist = await api.getTaskHistory(taskId);
       setSelectedHistory(hist);
-    } catch (err) {
-      setError(err instanceof ApiError ? `History load failed (${err.code})` : "Could not load task history.");
+    } catch {
+      setError("Could not load task details.");
     } finally {
       setHistoryLoading(false);
     }
@@ -131,12 +117,13 @@ export function TaskMonitor({ user, onOpenProject }: Props) {
         await inspectTask(selectedHistory.task.task_id);
       }
     } catch (err) {
-      setError(err instanceof ApiError ? `Action failed (${err.code})` : "Action failed.");
+      setError(err instanceof ApiError ? `Could not complete action (${err.code}).` : "Action failed.");
     }
   }
 
   const enabledSlots = slots.filter((s) => s.enabled);
   const occupiedSlots = enabledSlots.filter((s) => s.execution_id !== null);
+  const attentionCount = tasks.filter((t) => ["FAILED", "TIMED_OUT", "BLOCKED", "REJECTED"].includes(t.status)).length;
 
   return (
     <div>
@@ -145,175 +132,136 @@ export function TaskMonitor({ user, onOpenProject }: Props) {
 
       <div className="kpi-grid">
         <div className="kpi">
-          <div className="kpi-label">Visible Tasks</div>
+          <div className="kpi-label">Tasks shown</div>
           <div className="kpi-val">{tasks.length}</div>
         </div>
         <div className="kpi">
-          <div className="kpi-label">Open Leases</div>
+          <div className="kpi-label">Running now</div>
           <div className="kpi-val">{openExecs.length}</div>
         </div>
         <div className="kpi">
-          <div className="kpi-label">Occupied Slots</div>
+          <div className="kpi-label">Busy workers</div>
           <div className="kpi-val">
-            {occupiedSlots.length}/{enabledSlots.length}
+            {occupiedSlots.length}
+            <span className="kpi-sub">of {enabledSlots.length}</span>
           </div>
         </div>
         <div className="kpi">
-          <div className="kpi-label">Attention Needed</div>
-          <div className="kpi-val">
-            {tasks.filter((t) => ["FAILED", "TIMED_OUT", "BLOCKED", "REJECTED"].includes(t.status)).length}
-          </div>
+          <div className="kpi-label">Needs attention</div>
+          <div className="kpi-val">{attentionCount}</div>
         </div>
       </div>
 
-      {slots.length > 0 && (
-        <div className="card">
-          <div className="space-between" style={{ marginBottom: 10 }}>
-            <strong>Execution Slots &amp; Recovery Controls</strong>
-            <div className="row">
-              <label className="row" style={{ margin: 0, cursor: "pointer" }}>
-                <input
-                  type="checkbox"
-                  checked={autoRefresh}
-                  onChange={(e) => setAutoRefresh(e.target.checked)}
-                  style={{ width: "auto" }}
-                />
-                Auto-refresh (5s)
-              </label>
-              {user.is_admin && (
-                <>
-                  <button
-                    className="secondary"
-                    onClick={() => void runAction(() => api.sweepLeases(), "Expired lease sweep completed.")}
-                  >
-                    Sweep Expired Leases
-                  </button>
-                  <button
-                    className="secondary"
-                    onClick={() => void runAction(() => api.enqueueRetries(), "Authorized retries enqueued.")}
-                  >
-                    Enqueue Retries
-                  </button>
-                </>
-              )}
-              <button className="secondary" onClick={() => void refresh()} disabled={loading}>
-                Refresh
-              </button>
-            </div>
-          </div>
-          <div className="slot-grid">
-            {slots.map((s) => (
-              <div key={s.slot_id} className={`slot-pill ${!s.enabled ? "disabled" : s.execution_id ? "busy" : "free"}`}>
-                <strong>{s.slot_id}</strong>
-                <span className="muted">{!s.enabled ? "DISABLED" : s.execution_id ? `BUSY (ep ${s.lease_epoch})` : "IDLE"}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
       {openExecs.length > 0 && (
         <div className="card">
-          <h3 style={{ marginTop: 0 }}>Active / Unreleased Execution Leases ({openExecs.length})</h3>
-          <table>
-            <thead>
-              <tr>
-                <th>Role</th>
-                <th>Task</th>
-                <th>Lease State</th>
-                <th>Attempt / Epoch</th>
-                <th>Open Work</th>
-                <th>Expires</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {openExecs.map((ex) => (
-                <tr key={ex.execution_id}>
-                  <td><strong>{ex.role_code}</strong></td>
-                  <td>
-                    <div>{ex.task_title}</div>
-                    <div className="muted">{ex.workflow_code || "?"} &middot; {ex.execution_id.slice(0, 8)}</div>
-                  </td>
-                  <td><span className={`badge ${ex.state}`}>{ex.state}</span></td>
-                  <td>#{ex.attempt} / ep {ex.lease_epoch}</td>
-                  <td className="muted">LLM: {ex.open_llm_requests} &middot; Ops: {ex.open_operations}</td>
-                  <td className="muted">{fmtTime(ex.expires_at)}</td>
-                  <td>
-                    {user.is_admin && (
-                      <div className="row">
-                        {ex.task_status === "CANCELLED" ? (
+          <h3 style={{ marginTop: 0, fontSize: 15 }}>Running right now ({openExecs.length})</h3>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Task</th>
+                  <th>Assigned to</th>
+                  <th>State</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {openExecs.map((ex) => (
+                  <tr key={ex.execution_id}>
+                    <td>{ex.task_title}</td>
+                    <td title={ex.role_code}>{roleLabel(ex.role_code)}</td>
+                    <td><span className={`badge ${statusTone(ex.state)}`}>{statusLabel(ex.state)}</span></td>
+                    <td>
+                      {user.is_admin && (
+                        ex.task_status === "CANCELLED" ? (
                           <button
-                            className="danger"
+                            className="danger small"
                             onClick={() => {
-                              const ref = window.prompt("Stop verification evidence ref:", "ui:manual-stop-verified");
+                              const ref = window.prompt("Note confirming the run stopped:", "Confirmed stopped");
                               if (ref) {
                                 void runAction(
                                   () => api.finalizeCancel(ex.execution_id, ex.lease_epoch, ref),
-                                  "Cancellation finalized and slot released."
+                                  "Task stopped and cleared."
                                 );
                               }
                             }}
                           >
-                            Finalize Cancel
+                            Finish cancel
                           </button>
                         ) : (
                           <button
-                            className="secondary"
+                            className="secondary small"
                             onClick={() => {
-                              const ref = window.prompt("Recovery verification evidence ref:", "ui:manual-recovery");
+                              const ref = window.prompt("Note for recovering this task:", "Recovered manually");
                               if (ref) {
                                 void runAction(
                                   () => api.recoverExecution(ex.execution_id, ex.lease_epoch, ref),
-                                  "Execution recovered and slot released."
+                                  "Task recovered."
                                 );
                               }
                             }}
                           >
                             Recover
                           </button>
-                        )}
-                      </div>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                        )
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
       <div className="card">
-        <div className="row" style={{ marginBottom: 14 }}>
-          <input
-            placeholder="Search tasks by title, instruction, or project..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            style={{ maxWidth: 300 }}
-          />
-          <select value={projectId} onChange={(e) => setProjectId(e.target.value)} style={{ maxWidth: 230 }}>
-            <option value="ALL">All Projects</option>
-            {projects.map((p) => (
-              <option key={p.project_id} value={p.project_id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-          <select value={status} onChange={(e) => setStatus(e.target.value)} style={{ maxWidth: 165 }}>
-            {TASK_STATUSES.map((s) => (
-              <option key={s} value={s}>
-                Status: {s}
-              </option>
-            ))}
-          </select>
-          <select value={roleCode} onChange={(e) => setRoleCode(e.target.value)} style={{ maxWidth: 155 }}>
-            <option value="ALL">All Roles</option>
-            {roles.map((r) => (
-              <option key={r.role_code} value={r.role_code}>
-                {r.role_code}
-              </option>
-            ))}
-          </select>
+        <div className="space-between" style={{ marginBottom: 14 }}>
+          <div className="row" style={{ flex: 1 }}>
+            <input
+              placeholder="Search tasks..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              style={{ maxWidth: 260 }}
+            />
+            <select value={projectId} onChange={(e) => setProjectId(e.target.value)} style={{ maxWidth: 220 }}>
+              <option value="ALL">All projects</option>
+              {projects.map((p) => (
+                <option key={p.project_id} value={p.project_id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+            <select value={status} onChange={(e) => setStatus(e.target.value)} style={{ maxWidth: 160 }}>
+              <option value="ALL">All statuses</option>
+              {TASK_STATUS_OPTIONS.map((s) => (
+                <option key={s} value={s}>
+                  {statusLabel(s)}
+                </option>
+              ))}
+            </select>
+            <select value={roleCode} onChange={(e) => setRoleCode(e.target.value)} style={{ maxWidth: 170 }}>
+              <option value="ALL">All roles</option>
+              {roles.map((r) => (
+                <option key={r.role_code} value={r.role_code}>
+                  {roleLabel(r.role_code, true)}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="row">
+            <label className="row" style={{ margin: 0, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={autoRefresh}
+                onChange={(e) => setAutoRefresh(e.target.checked)}
+                style={{ width: "auto" }}
+              />
+              Live update
+            </label>
+            <button className="secondary small" onClick={() => void refresh()} disabled={loading}>
+              Refresh
+            </button>
+          </div>
         </div>
 
         {loading ? (
@@ -323,10 +271,9 @@ export function TaskMonitor({ user, onOpenProject }: Props) {
             <table>
               <thead>
                 <tr>
-                  <th>Role</th>
-                  <th>Task &amp; Project</th>
+                  <th>Task</th>
+                  <th>Assigned to</th>
                   <th>Status</th>
-                  <th>Lease</th>
                   <th>Updated</th>
                   <th>Actions</th>
                 </tr>
@@ -335,42 +282,33 @@ export function TaskMonitor({ user, onOpenProject }: Props) {
                 {tasks.map((t) => (
                   <tr key={t.task_id}>
                     <td>
-                      <strong>{t.assigned_role_code}</strong>
-                      <div className="muted">P{t.priority}</div>
-                    </td>
-                    <td>
                       <div>{t.title}</div>
                       <div className="muted">
                         <button className="link-btn" onClick={() => onOpenProject(t.project_id)}>
-                          {t.project_name || t.project_id.slice(0, 8)}
+                          {t.project_name || "Project"}
                         </button>
                         {t.waiting_reason ? ` ? ${t.waiting_reason}` : ""}
                       </div>
                     </td>
+                    <td title={t.assigned_role_code}>
+                      <div>{roleLabel(t.assigned_role_code)}</div>
+                      {t.priority >= 75 && <div className="muted">{priorityLabel(t.priority)}</div>}
+                    </td>
                     <td>
-                      <span className={`badge ${t.status}`}>{t.status}</span>
+                      <span className={`badge ${statusTone(t.status)}`}>{statusLabel(t.status)}</span>
                     </td>
-                    <td className="muted">
-                      {t.latest_lease_state ? (
-                        <>
-                          {t.latest_lease_state} (#{t.latest_attempt})
-                        </>
-                      ) : (
-                        "?"
-                      )}
-                    </td>
-                    <td className="muted">{fmtTime(t.updated_at || t.created_at)}</td>
+                    <td className="muted">{fmtShortTime(t.updated_at || t.created_at)}</td>
                     <td>
                       <div className="row">
-                        <button className="secondary" onClick={() => void inspectTask(t.task_id)}>
-                          Inspect
+                        <button className="secondary small" onClick={() => void inspectTask(t.task_id)}>
+                          Details
                         </button>
                         {user.is_admin && ["FAILED", "TIMED_OUT", "REJECTED", "BLOCKED"].includes(t.status) && (
                           <button
-                            className="secondary"
+                            className="secondary small"
                             onClick={() => {
-                              const r = window.prompt("Retry reason:", "Operator retry from Task Monitor");
-                              if (r) void runAction(() => api.retryTask(t.task_id, r, 0), "Task requeued for retry.");
+                              const r = window.prompt("Note for retrying:", "Retrying");
+                              if (r) void runAction(() => api.retryTask(t.task_id, r, 0), "Task queued to retry.");
                             }}
                           >
                             Retry
@@ -378,10 +316,10 @@ export function TaskMonitor({ user, onOpenProject }: Props) {
                         )}
                         {user.is_admin && !["COMPLETED", "CANCELLED"].includes(t.status) && (
                           <button
-                            className="danger"
+                            className="danger small"
                             onClick={() => {
-                              const r = window.prompt("Cancellation reason:", "Cancelled from Task Monitor");
-                              if (r) void runAction(() => api.cancelTask(t.task_id, r, false), "Cancellation requested.");
+                              const r = window.prompt("Reason for cancelling:", "No longer needed");
+                              if (r) void runAction(() => api.cancelTask(t.task_id, r, false), "Task cancelled.");
                             }}
                           >
                             Cancel
@@ -393,97 +331,123 @@ export function TaskMonitor({ user, onOpenProject }: Props) {
                 ))}
                 {tasks.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="muted">
-                      No tasks match the current filter.
-                    </td>
+                    <td colSpan={5} className="muted">No tasks match these filters.</td>
                   </tr>
                 )}
               </tbody>
             </table>
           </div>
         )}
+
+        <details className="disclosure">
+          <summary>System controls &amp; worker slots</summary>
+          <div className="disclosure-body">
+            {user.is_admin && (
+              <div className="row" style={{ marginBottom: 10 }}>
+                <button
+                  className="secondary small"
+                  onClick={() => void runAction(() => api.sweepLeases(), "Cleared stuck runs.")}
+                >
+                  Clear stuck runs
+                </button>
+                <button
+                  className="secondary small"
+                  onClick={() => void runAction(() => api.enqueueRetries(), "Started waiting retries.")}
+                >
+                  Start waiting retries
+                </button>
+              </div>
+            )}
+            <div className="slot-grid">
+              {slots.map((s) => (
+                <div key={s.slot_id} className={`slot-pill ${!s.enabled ? "disabled" : s.execution_id ? "busy" : "free"}`}>
+                  <strong>{s.slot_id}</strong>
+                  <span className="muted">{!s.enabled ? "Off" : s.execution_id ? "Busy" : "Ready"}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </details>
       </div>
 
       {(historyLoading || selectedHistory) && (
         <div className="card">
-          <div className="space-between" style={{ marginBottom: 12 }}>
-            <h3 style={{ margin: 0 }}>
-              {historyLoading ? "Loading task history..." : `Task Inspector: ${selectedHistory?.task.title}`}
+          <div className="space-between" style={{ marginBottom: 10 }}>
+            <h3 style={{ margin: 0, fontSize: 16 }}>
+              {historyLoading ? "Loading details..." : selectedHistory?.task.title}
             </h3>
-            <button className="secondary" onClick={() => setSelectedHistory(null)}>
-              Close Inspector
+            <button className="secondary small" onClick={() => setSelectedHistory(null)}>
+              Close
             </button>
           </div>
           {selectedHistory && (
             <div>
               <div className="muted" style={{ marginBottom: 10 }}>
-                Task ID: {selectedHistory.task.task_id} &middot; Role: {selectedHistory.task.assigned_role_code} &middot;
-                Status: {selectedHistory.task.status} &middot; Created: {fmtTime(selectedHistory.task.created_at)}
+                {roleLabel(selectedHistory.task.assigned_role_code)} &middot; {statusLabel(selectedHistory.task.status)} &middot; Created {fmtShortTime(selectedHistory.task.created_at)}
               </div>
               <pre className="code-block">{selectedHistory.task.instruction}</pre>
 
-              <h4>Execution Leases ({selectedHistory.leases.length})</h4>
-              {selectedHistory.leases.length === 0 ? (
-                <div className="muted">No execution leases recorded.</div>
-              ) : (
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Attempt</th>
-                      <th>Epoch</th>
-                      <th>State</th>
-                      <th>Owner</th>
-                      <th>Created</th>
-                      <th>Released</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {selectedHistory.leases.map((l) => (
-                      <tr key={l.execution_id}>
-                        <td>#{l.attempt}</td>
-                        <td>{l.lease_epoch}</td>
-                        <td><span className={`badge ${l.state}`}>{l.state}</span></td>
-                        <td className="muted">{l.owner_id}</td>
-                        <td className="muted">{fmtTime(l.created_at)}</td>
-                        <td className="muted">{fmtTime(l.released_at)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
+              <details className="disclosure">
+                <summary>Technical details (runs, history &amp; errors)</summary>
+                <div className="disclosure-body">
+                  <div className="muted" style={{ marginBottom: 8 }}>Task ID: {selectedHistory.task.task_id}</div>
 
-              <h4>State Transitions ({selectedHistory.state_history.length})</h4>
-              {selectedHistory.state_history.length === 0 ? (
-                <div className="muted">No state history entries.</div>
-              ) : (
-                <pre className="code-block">{JSON.stringify(selectedHistory.state_history, null, 2)}</pre>
-              )}
+                  {selectedHistory.leases.length > 0 && (
+                    <>
+                      <h4 style={{ margin: "10px 0 6px" }}>Runs ({selectedHistory.leases.length})</h4>
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Attempt</th>
+                            <th>Epoch</th>
+                            <th>State</th>
+                            <th>Started</th>
+                            <th>Finished</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {selectedHistory.leases.map((l) => (
+                            <tr key={l.execution_id}>
+                              <td>#{l.attempt}</td>
+                              <td>{l.lease_epoch}</td>
+                              <td><span className={`badge ${statusTone(l.state)}`}>{statusLabel(l.state)}</span></td>
+                              <td className="muted">{fmtShortTime(l.created_at)}</td>
+                              <td className="muted">{fmtShortTime(l.released_at)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </>
+                  )}
 
-              <h4>Errors ({selectedHistory.errors.length})</h4>
-              {selectedHistory.errors.length === 0 ? (
-                <div className="muted">No observability errors recorded for this task.</div>
-              ) : (
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Code</th>
-                      <th>Category</th>
-                      <th>Message</th>
-                      <th>Logged</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {selectedHistory.errors.map((e) => (
-                      <tr key={e.error_id}>
-                        <td><strong>{e.error_code}</strong></td>
-                        <td>{e.error_category}</td>
-                        <td>{e.error_message}</td>
-                        <td className="muted">{fmtTime(e.created_at)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
+                  {selectedHistory.state_history.length > 0 && (
+                    <>
+                      <h4 style={{ margin: "12px 0 6px" }}>History ({selectedHistory.state_history.length})</h4>
+                      <pre className="code-block">{JSON.stringify(selectedHistory.state_history, null, 2)}</pre>
+                    </>
+                  )}
+
+                  {selectedHistory.errors.length > 0 && (
+                    <>
+                      <h4 style={{ margin: "12px 0 6px" }}>Errors ({selectedHistory.errors.length})</h4>
+                      <table>
+                        <thead>
+                          <tr><th>Code</th><th>Message</th><th>Time</th></tr>
+                        </thead>
+                        <tbody>
+                          {selectedHistory.errors.map((e) => (
+                            <tr key={e.error_id}>
+                              <td><strong>{e.error_code}</strong></td>
+                              <td>{e.error_message}</td>
+                              <td className="muted">{fmtShortTime(e.created_at)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </>
+                  )}
+                </div>
+              </details>
             </div>
           )}
         </div>

@@ -1,5 +1,15 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "../api";
+import {
+  fmtShortDate,
+  MILESTONE_STATUS_OPTIONS,
+  priorityLabel,
+  PROJECT_STATUS_OPTIONS,
+  requestTypeLabel,
+  roleLabel,
+  statusLabel,
+  statusTone,
+} from "../labels";
 import type { AgentRole, ProjectDetailData, User } from "../types";
 
 interface Props {
@@ -8,7 +18,7 @@ interface Props {
   onBack: () => void;
 }
 
-type Tab = "tasks" | "requests" | "requirements" | "milestones" | "approvals" | "failures" | "artifacts";
+type Tab = "tasks" | "requests" | "requirements" | "milestones" | "approvals" | "issues" | "files";
 
 export function ProjectDetail({ projectId, user, onBack }: Props) {
   const [data, setData] = useState<ProjectDetailData | null>(null);
@@ -18,11 +28,12 @@ export function ProjectDetail({ projectId, user, onBack }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Project edit state
+  const [editName, setEditName] = useState("");
   const [editStatus, setEditStatus] = useState("CREATED");
   const [editDesc, setEditDesc] = useState("");
+  const [editWorkspace, setEditWorkspace] = useState("");
+  const [editRepo, setEditRepo] = useState("");
 
-  // Create forms
   const [taskRole, setTaskRole] = useState("PM");
   const [taskTitle, setTaskTitle] = useState("");
   const [taskInstr, setTaskInstr] = useState("");
@@ -46,10 +57,13 @@ export function ProjectDetail({ projectId, user, onBack }: Props) {
       const [detail, roleRes] = await Promise.all([api.getProject(projectId), api.roles()]);
       setData(detail);
       setRoles(roleRes.roles);
+      setEditName(detail.project.name);
       setEditStatus(detail.project.status);
       setEditDesc(detail.project.description || "");
-    } catch (err) {
-      setError(err instanceof ApiError ? `Load failed (${err.code})` : "Failed to load project.");
+      setEditWorkspace(detail.project.workspace_path || "");
+      setEditRepo(detail.project.repository_path || "");
+    } catch {
+      setError("Could not load this project.");
     } finally {
       setLoading(false);
     }
@@ -67,15 +81,22 @@ export function ProjectDetail({ projectId, user, onBack }: Props) {
       setNotice(successMsg);
       await load();
     } catch (err) {
-      setError(err instanceof ApiError ? `Action failed (${err.code})` : "Action failed.");
+      setError(err instanceof ApiError ? `Could not complete action (${err.code}).` : "Action failed.");
     }
   }
 
   async function handleProjectUpdate(e: FormEvent) {
     e.preventDefault();
     await runAction(
-      () => api.updateProject(projectId, { status: editStatus, description: editDesc }),
-      "Project updated."
+      () =>
+        api.updateProject(projectId, {
+          name: editName.trim(),
+          status: editStatus,
+          description: editDesc,
+          workspace_path: editWorkspace.trim() || undefined,
+          repository_path: editRepo.trim() || undefined,
+        }),
+      "Saved changes."
     );
   }
 
@@ -92,7 +113,7 @@ export function ProjectDetail({ projectId, user, onBack }: Props) {
       setTaskTitle("");
       setTaskInstr("");
       setTaskEnqueue(false);
-    }, "Task created.");
+    }, "Task added.");
   }
 
   async function handleCreateRequest(e: FormEvent) {
@@ -100,7 +121,7 @@ export function ProjectDetail({ projectId, user, onBack }: Props) {
     await runAction(async () => {
       await api.createRequest(projectId, { request_type: reqType, request_content: reqContent.trim() });
       setReqContent("");
-    }, "Project request recorded.");
+    }, "Request saved.");
   }
 
   async function handleCreateReq(e: FormEvent) {
@@ -113,7 +134,7 @@ export function ProjectDetail({ projectId, user, onBack }: Props) {
       });
       setRqTitle("");
       setRqDesc("");
-    }, "Requirement added.");
+    }, "Requirement saved.");
   }
 
   async function handleCreateMilestone(e: FormEvent) {
@@ -132,18 +153,19 @@ export function ProjectDetail({ projectId, user, onBack }: Props) {
   if (!data) return <div className="alert">{error || "Project not found."}</div>;
 
   const { project } = data;
+  const openIssues = data.failures.filter((f) => ["PENDING_REVIEW", "UNDER_INVESTIGATION", "AUTHORIZED"].includes(f.status));
 
   return (
     <div>
       <div className="space-between" style={{ marginBottom: 14 }}>
         <div className="row">
-          <button className="secondary" onClick={onBack}>
-            &larr; All Projects
+          <button className="secondary small" onClick={onBack}>
+            &larr; Projects
           </button>
-          <h2 style={{ margin: 0 }}>{project.name}</h2>
-          <span className={`badge ${project.status}`}>{project.status}</span>
+          <h2 style={{ margin: 0, fontSize: 20 }}>{project.name}</h2>
+          <span className={`badge ${statusTone(project.status)}`}>{statusLabel(project.status)}</span>
         </div>
-        <button className="secondary" onClick={() => void load()}>
+        <button className="secondary small" onClick={() => void load()}>
           Refresh
         </button>
       </div>
@@ -152,29 +174,50 @@ export function ProjectDetail({ projectId, user, onBack }: Props) {
       {notice && <div className="alert info">{notice}</div>}
 
       <div className="card">
-        <form onSubmit={handleProjectUpdate} className="row" style={{ alignItems: "flex-end" }}>
-          <div className="field" style={{ maxWidth: 180 }}>
-            <label>Project Status</label>
-            <select value={editStatus} onChange={(e) => setEditStatus(e.target.value)} disabled={!user.is_admin}>
-              {["CREATED", "ACTIVE", "PAUSED", "COMPLETED", "ARCHIVED"].map((s) => (
-                <option key={s} value={s}>{s}</option>
-              ))}
-            </select>
-          </div>
-          <div className="field">
-            <label>Description</label>
-            <input value={editDesc} onChange={(e) => setEditDesc(e.target.value)} disabled={!user.is_admin} />
-          </div>
-          {user.is_admin && (
-            <div style={{ marginBottom: 12 }}>
-              <button type="submit">Save Project</button>
+        <form onSubmit={handleProjectUpdate}>
+          <div className="row" style={{ alignItems: "flex-end" }}>
+            <div className="field" style={{ maxWidth: 260 }}>
+              <label>Project name</label>
+              <input value={editName} onChange={(e) => setEditName(e.target.value)} disabled={!user.is_admin} required minLength={2} />
             </div>
-          )}
+            <div className="field" style={{ maxWidth: 160 }}>
+              <label>Status</label>
+              <select value={editStatus} onChange={(e) => setEditStatus(e.target.value)} disabled={!user.is_admin}>
+                {PROJECT_STATUS_OPTIONS.map((s) => (
+                  <option key={s} value={s}>{statusLabel(s)}</option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label>Summary</label>
+              <input value={editDesc} onChange={(e) => setEditDesc(e.target.value)} disabled={!user.is_admin} placeholder="Short description" />
+            </div>
+            {user.is_admin && (
+              <div style={{ marginBottom: 12 }}>
+                <button type="submit">Save</button>
+              </div>
+            )}
+          </div>
+
+          <details className="disclosure">
+            <summary>Technical details</summary>
+            <div className="disclosure-body">
+              <div className="row">
+                <div className="field">
+                  <label>Local folder path</label>
+                  <input value={editWorkspace} onChange={(e) => setEditWorkspace(e.target.value)} disabled={!user.is_admin} placeholder="Not set" />
+                </div>
+                <div className="field">
+                  <label>Repository URL</label>
+                  <input value={editRepo} onChange={(e) => setEditRepo(e.target.value)} disabled={!user.is_admin} placeholder="Not set" />
+                </div>
+              </div>
+              <div className="muted">
+                ID: {project.project_id} &middot; Version: v{project.version}
+              </div>
+            </div>
+          </details>
         </form>
-        <div className="muted">
-          ID: {project.project_id} &middot; Version: v{project.version}
-          {project.workspace_path ? ` ? Workspace: ${project.workspace_path}` : ""}
-        </div>
       </div>
 
       <div className="tabs">
@@ -185,8 +228,8 @@ export function ProjectDetail({ projectId, user, onBack }: Props) {
             ["requirements", `Requirements (${data.requirements.length})`],
             ["milestones", `Milestones (${data.milestones.length})`],
             ["approvals", `Approvals (${data.approvals.length})`],
-            ["failures", `Failures (${data.failures.length})`],
-            ["artifacts", `Artifacts (${data.artifacts.length})`],
+            ["issues", `Issues (${openIssues.length})`],
+            ["files", `Files (${data.artifacts.length})`],
           ] as [Tab, string][]
         ).map(([k, label]) => (
           <button key={k} className={`tab ${tab === k ? "active" : ""}`} onClick={() => setTab(k)}>
@@ -200,33 +243,33 @@ export function ProjectDetail({ projectId, user, onBack }: Props) {
           {user.is_admin && (
             <form className="card" onSubmit={handleCreateTask}>
               <div className="row">
-                <div className="field" style={{ maxWidth: 160 }}>
-                  <label>Assigned Role</label>
+                <div className="field" style={{ maxWidth: 190 }}>
+                  <label>Assign to</label>
                   <select value={taskRole} onChange={(e) => setTaskRole(e.target.value)}>
                     {roles.map((r) => (
                       <option key={r.role_code} value={r.role_code}>
-                        {r.role_code} ({r.workflow_code})
+                        {roleLabel(r.role_code, true)}
                       </option>
                     ))}
                   </select>
                 </div>
                 <div className="field">
-                  <label>Task Title</label>
-                  <input value={taskTitle} onChange={(e) => setTaskTitle(e.target.value)} required minLength={2} />
+                  <label>Task title</label>
+                  <input value={taskTitle} onChange={(e) => setTaskTitle(e.target.value)} required minLength={2} placeholder="What needs to be done?" />
                 </div>
                 <div className="field" style={{ maxWidth: 130 }}>
                   <label>Priority</label>
                   <select value={taskPriority} onChange={(e) => setTaskPriority(Number(e.target.value))}>
-                    <option value={25}>25 (Low)</option>
-                    <option value={50}>50 (Normal)</option>
-                    <option value={75}>75 (High)</option>
-                    <option value={100}>100 (Critical)</option>
+                    <option value={25}>Low</option>
+                    <option value={50}>Normal</option>
+                    <option value={75}>High</option>
+                    <option value={100}>Urgent</option>
                   </select>
                 </div>
               </div>
               <div className="field">
-                <label>Instruction</label>
-                <textarea value={taskInstr} onChange={(e) => setTaskInstr(e.target.value)} required minLength={3} />
+                <label>Instructions</label>
+                <textarea value={taskInstr} onChange={(e) => setTaskInstr(e.target.value)} required minLength={3} placeholder="Describe the expected result..." />
               </div>
               <div className="space-between">
                 <label className="row" style={{ margin: 0, cursor: "pointer" }}>
@@ -236,67 +279,69 @@ export function ProjectDetail({ projectId, user, onBack }: Props) {
                     onChange={(e) => setTaskEnqueue(e.target.checked)}
                     style={{ width: "auto" }}
                   />
-                  Enqueue immediately (PENDING)
+                  Start right away
                 </label>
-                <button type="submit">+ Create Task</button>
+                <button type="submit">+ Add task</button>
               </div>
             </form>
           )}
 
           <div className="card">
-            <table>
-              <thead>
-                <tr>
-                  <th>Role</th>
-                  <th>Title</th>
-                  <th>Status</th>
-                  <th>Priority</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.tasks.map((t) => (
-                  <tr key={t.task_id}>
-                    <td><strong>{t.assigned_role_code}</strong></td>
-                    <td>
-                      <div>{t.title}</div>
-                      {t.waiting_reason && <div className="muted">{t.waiting_reason}</div>}
-                    </td>
-                    <td><span className={`badge ${t.status}`}>{t.status}</span></td>
-                    <td>{t.priority}</td>
-                    <td>
-                      <div className="row">
-                        {user.is_admin && ["FAILED", "TIMED_OUT", "REJECTED", "BLOCKED"].includes(t.status) && (
-                          <button
-                            className="secondary"
-                            onClick={() => {
-                              const r = window.prompt("Retry reason:", "Operator retry from UI");
-                              if (r) void runAction(() => api.retryTask(t.task_id, r, 0), "Task requeued for retry.");
-                            }}
-                          >
-                            Retry
-                          </button>
-                        )}
-                        {user.is_admin && !["COMPLETED", "CANCELLED"].includes(t.status) && (
-                          <button
-                            className="danger"
-                            onClick={() => {
-                              const r = window.prompt("Cancellation reason:", "Cancelled from UI");
-                              if (r) void runAction(() => api.cancelTask(t.task_id, r, false), "Cancellation requested.");
-                            }}
-                          >
-                            Cancel
-                          </button>
-                        )}
-                      </div>
-                    </td>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Task</th>
+                    <th>Assigned to</th>
+                    <th>Status</th>
+                    <th>Priority</th>
+                    <th>Actions</th>
                   </tr>
-                ))}
-                {data.tasks.length === 0 && (
-                  <tr><td colSpan={5} className="muted">No tasks yet.</td></tr>
-                )}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {data.tasks.map((t) => (
+                    <tr key={t.task_id}>
+                      <td>
+                        <div>{t.title}</div>
+                        {t.waiting_reason && <div className="muted">{t.waiting_reason}</div>}
+                      </td>
+                      <td title={t.assigned_role_code}>{roleLabel(t.assigned_role_code)}</td>
+                      <td><span className={`badge ${statusTone(t.status)}`}>{statusLabel(t.status)}</span></td>
+                      <td className="muted">{priorityLabel(t.priority)}</td>
+                      <td>
+                        <div className="row">
+                          {user.is_admin && ["FAILED", "TIMED_OUT", "REJECTED", "BLOCKED"].includes(t.status) && (
+                            <button
+                              className="secondary small"
+                              onClick={() => {
+                                const r = window.prompt("Note for retrying this task:", "Retrying");
+                                if (r) void runAction(() => api.retryTask(t.task_id, r, 0), "Task queued to retry.");
+                              }}
+                            >
+                              Retry
+                            </button>
+                          )}
+                          {user.is_admin && !["COMPLETED", "CANCELLED"].includes(t.status) && (
+                            <button
+                              className="danger small"
+                              onClick={() => {
+                                const r = window.prompt("Reason for cancelling:", "No longer needed");
+                                if (r) void runAction(() => api.cancelTask(t.task_id, r, false), "Task cancelled.");
+                              }}
+                            >
+                              Cancel
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                  {data.tasks.length === 0 && (
+                    <tr><td colSpan={5} className="muted">No tasks yet.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
@@ -304,37 +349,36 @@ export function ProjectDetail({ projectId, user, onBack }: Props) {
       {tab === "requests" && (
         <div>
           <form className="card" onSubmit={handleCreateRequest}>
-            <div className="row">
-              <div className="field" style={{ maxWidth: 180 }}>
-                <label>Request Type</label>
+            <div className="row" style={{ alignItems: "flex-end" }}>
+              <div className="field" style={{ maxWidth: 160 }}>
+                <label>Type</label>
                 <select value={reqType} onChange={(e) => setReqType(e.target.value)}>
                   {["FEATURE", "BUGFIX", "REFACTOR", "SECURITY", "INFRA", "RESEARCH", "GENERAL"].map((t) => (
-                    <option key={t} value={t}>{t}</option>
+                    <option key={t} value={t}>{requestTypeLabel(t)}</option>
                   ))}
                 </select>
               </div>
               <div className="field">
-                <label>Request Content</label>
-                <input value={reqContent} onChange={(e) => setReqContent(e.target.value)} required minLength={3} />
+                <label>Request</label>
+                <input value={reqContent} onChange={(e) => setReqContent(e.target.value)} required minLength={3} placeholder="What should be added or fixed?" />
               </div>
               <div style={{ marginBottom: 12 }}>
-                <button type="submit">+ Add Request</button>
+                <button type="submit">+ Add request</button>
               </div>
             </div>
           </form>
           <div className="card">
             <table>
-              <thead><tr><th>Type</th><th>Content</th><th>Channel</th><th>Status</th></tr></thead>
+              <thead><tr><th>Type</th><th>Request</th><th>Status</th></tr></thead>
               <tbody>
                 {data.requests.map((r) => (
                   <tr key={r.request_id}>
-                    <td><strong>{r.request_type}</strong></td>
+                    <td>{requestTypeLabel(r.request_type)}</td>
                     <td>{r.request_content}</td>
-                    <td className="muted">{r.source_channel}</td>
-                    <td><span className={`badge ${r.status}`}>{r.status}</span></td>
+                    <td><span className={`badge ${statusTone(r.status)}`}>{statusLabel(r.status)}</span></td>
                   </tr>
                 ))}
-                {data.requests.length === 0 && <tr><td colSpan={4} className="muted">No requests yet.</td></tr>}
+                {data.requests.length === 0 && <tr><td colSpan={3} className="muted">No requests yet.</td></tr>}
               </tbody>
             </table>
           </div>
@@ -356,25 +400,27 @@ export function ProjectDetail({ projectId, user, onBack }: Props) {
                 </div>
               </div>
               <div className="field">
-                <label>Description</label>
+                <label>Details</label>
                 <textarea value={rqDesc} onChange={(e) => setRqDesc(e.target.value)} required />
               </div>
-              <button type="submit">+ Add Requirement</button>
+              <button type="submit">+ Add requirement</button>
             </form>
           )}
           <div className="card">
             <table>
-              <thead><tr><th>Code</th><th>Title</th><th>Description</th><th>Status</th></tr></thead>
+              <thead><tr><th>Title</th><th>Details</th><th>Status</th></tr></thead>
               <tbody>
                 {data.requirements.map((r) => (
                   <tr key={r.requirement_id}>
-                    <td><strong>{r.requirement_code}</strong> v{r.version}</td>
-                    <td>{r.title}</td>
+                    <td>
+                      <div><strong>{r.title}</strong></div>
+                      <div className="muted">{r.requirement_code} &middot; v{r.version}</div>
+                    </td>
                     <td>{r.description}</td>
-                    <td><span className={`badge ${r.status}`}>{r.status}</span></td>
+                    <td><span className={`badge ${statusTone(r.status)}`}>{statusLabel(r.status)}</span></td>
                   </tr>
                 ))}
-                {data.requirements.length === 0 && <tr><td colSpan={4} className="muted">No requirements yet.</td></tr>}
+                {data.requirements.length === 0 && <tr><td colSpan={3} className="muted">No requirements yet.</td></tr>}
               </tbody>
             </table>
           </div>
@@ -387,44 +433,45 @@ export function ProjectDetail({ projectId, user, onBack }: Props) {
             <form className="card" onSubmit={handleCreateMilestone}>
               <div className="row" style={{ alignItems: "flex-end" }}>
                 <div className="field">
-                  <label>Milestone Title</label>
-                  <input value={msTitle} onChange={(e) => setMsTitle(e.target.value)} required />
+                  <label>Milestone</label>
+                  <input value={msTitle} onChange={(e) => setMsTitle(e.target.value)} required placeholder="e.g. First working release" />
                 </div>
                 <div className="field" style={{ maxWidth: 180 }}>
-                  <label>Target Date</label>
+                  <label>Due date</label>
                   <input type="date" value={msDate} onChange={(e) => setMsDate(e.target.value)} />
                 </div>
                 <div style={{ marginBottom: 12 }}>
-                  <button type="submit">+ Add Milestone</button>
+                  <button type="submit">+ Add milestone</button>
                 </div>
               </div>
             </form>
           )}
           <div className="card">
             <table>
-              <thead><tr><th>Title</th><th>Target Date</th><th>Status</th><th>Update</th></tr></thead>
+              <thead><tr><th>Milestone</th><th>Due</th><th>Status</th></tr></thead>
               <tbody>
                 {data.milestones.map((m) => (
                   <tr key={m.milestone_id}>
                     <td>{m.title}</td>
-                    <td className="muted">{m.target_date || "?"}</td>
-                    <td><span className={`badge ${m.status}`}>{m.status}</span></td>
+                    <td className="muted">{fmtShortDate(m.target_date)}</td>
                     <td>
-                      {user.is_admin && (
+                      {user.is_admin ? (
                         <select
                           value={m.status}
                           onChange={(e) => void runAction(() => api.updateMilestone(m.milestone_id, e.target.value), "Milestone updated.")}
-                          style={{ maxWidth: 150 }}
+                          style={{ maxWidth: 145 }}
                         >
-                          {["PENDING", "IN_PROGRESS", "COMPLETED", "CANCELLED"].map((s) => (
-                            <option key={s} value={s}>{s}</option>
+                          {MILESTONE_STATUS_OPTIONS.map((s) => (
+                            <option key={s} value={s}>{statusLabel(s)}</option>
                           ))}
                         </select>
+                      ) : (
+                        <span className={`badge ${statusTone(m.status)}`}>{statusLabel(m.status)}</span>
                       )}
                     </td>
                   </tr>
                 ))}
-                {data.milestones.length === 0 && <tr><td colSpan={4} className="muted">No milestones yet.</td></tr>}
+                {data.milestones.length === 0 && <tr><td colSpan={3} className="muted">No milestones yet.</td></tr>}
               </tbody>
             </table>
           </div>
@@ -434,77 +481,80 @@ export function ProjectDetail({ projectId, user, onBack }: Props) {
       {tab === "approvals" && (
         <div className="card">
           <table>
-            <thead><tr><th>Gate</th><th>Operation</th><th>Task</th><th>Status</th><th>Actions</th></tr></thead>
+            <thead><tr><th>Item</th><th>Task</th><th>Status</th><th>Actions</th></tr></thead>
             <tbody>
               {data.approvals.map((a) => (
                 <tr key={a.approval_id}>
-                  <td><strong>{a.gate_code}</strong></td>
-                  <td>{a.operation_key} <span className="muted">v{a.target_version}</span></td>
+                  <td>
+                    <div>{a.operation_key}</div>
+                    <div className="muted">v{a.target_version}</div>
+                  </td>
                   <td>{a.task_title || "?"}</td>
-                  <td><span className={`badge ${a.status}`}>{a.status}</span></td>
+                  <td><span className={`badge ${statusTone(a.status)}`}>{statusLabel(a.status)}</span></td>
                   <td>
                     {user.is_admin && a.status === "PENDING" && (
                       <div className="row">
                         <button
-                          className="ok"
+                          className="ok small"
                           onClick={() => {
-                            const r = window.prompt("Approval reason:", "Approved via UI");
-                            if (r) void runAction(() => api.decideApproval(a.approval_id, "APPROVED", r), "Approval granted.");
+                            const r = window.prompt("Approval note:", "Approved");
+                            if (r) void runAction(() => api.decideApproval(a.approval_id, "APPROVED", r), "Approved.");
                           }}
                         >
                           Approve
                         </button>
                         <button
-                          className="danger"
+                          className="danger small"
                           onClick={() => {
-                            const r = window.prompt("Rejection reason:", "Rejected via UI");
-                            if (r) void runAction(() => api.decideApproval(a.approval_id, "REJECTED", r), "Approval rejected.");
+                            const r = window.prompt("Reason for declining:", "Needs changes");
+                            if (r) void runAction(() => api.decideApproval(a.approval_id, "REJECTED", r), "Declined.");
                           }}
                         >
-                          Reject
+                          Decline
                         </button>
                       </div>
                     )}
                   </td>
                 </tr>
               ))}
-              {data.approvals.length === 0 && <tr><td colSpan={5} className="muted">No approval gates for this project.</td></tr>}
+              {data.approvals.length === 0 && <tr><td colSpan={4} className="muted">No approvals for this project.</td></tr>}
             </tbody>
           </table>
         </div>
       )}
 
-      {tab === "failures" && (
+      {tab === "issues" && (
         <div className="card">
           <table>
-            <thead><tr><th>Role</th><th>Task</th><th>Error</th><th>Status</th><th>Actions</th></tr></thead>
+            <thead><tr><th>Task</th><th>Problem</th><th>Status</th><th>Actions</th></tr></thead>
             <tbody>
               {data.failures.map((f) => (
                 <tr key={f.failure_id}>
-                  <td><strong>{f.assigned_role_code}</strong></td>
-                  <td>{f.task_title}</td>
                   <td>
-                    <div>{f.error_code}</div>
-                    <div className="muted">{f.error_message}</div>
+                    <div>{f.task_title}</div>
+                    <div className="muted" title={f.assigned_role_code}>{roleLabel(f.assigned_role_code)}</div>
                   </td>
-                  <td><span className={`badge ${f.status}`}>{f.status}</span></td>
+                  <td>
+                    <div>{f.error_message || f.error_code}</div>
+                  </td>
+                  <td><span className={`badge ${statusTone(f.status)}`}>{statusLabel(f.status)}</span></td>
                   <td>
                     {user.is_admin && ["PENDING_REVIEW", "UNDER_INVESTIGATION", "AUTHORIZED"].includes(f.status) && (
                       <div className="row">
                         <button
-                          className="secondary"
+                          className="secondary small"
                           onClick={() => {
-                            const r = window.prompt("Retry reason:", "Retrying after review");
-                            if (r) void runAction(() => api.retryTask(f.task_id, r, 0), "Task requeued for retry.");
+                            const r = window.prompt("Note for retrying:", "Retrying");
+                            if (r) void runAction(() => api.retryTask(f.task_id, r, 0), "Task queued to retry.");
                           }}
                         >
-                          Retry Task
+                          Retry
                         </button>
                         <button
-                          className="danger"
+                          className="danger small"
                           onClick={() => {
-                            const r = window.prompt("Close reason:", "Closed as obsolete");
-                            if (r) void runAction(() => api.closeFailure(f.failure_id, r), "Failure closed.");
+                            const r = window.prompt("Reason for closing:", "Resolved");
+                            if (r) void runAction(() => api.closeFailure(f.failure_id, r), "Issue closed.");
                           }}
                         >
                           Close
@@ -514,27 +564,28 @@ export function ProjectDetail({ projectId, user, onBack }: Props) {
                   </td>
                 </tr>
               ))}
-              {data.failures.length === 0 && <tr><td colSpan={5} className="muted">No failures recorded.</td></tr>}
+              {data.failures.length === 0 && <tr><td colSpan={4} className="muted">No issues recorded.</td></tr>}
             </tbody>
           </table>
         </div>
       )}
 
-      {tab === "artifacts" && (
+      {tab === "files" && (
         <div className="card">
           <table>
-            <thead><tr><th>Name</th><th>Type</th><th>Path</th><th>Created By</th><th>Status</th></tr></thead>
+            <thead><tr><th>File</th><th>Created by</th><th>Status</th></tr></thead>
             <tbody>
               {data.artifacts.map((a) => (
                 <tr key={a.artifact_id}>
-                  <td><strong>{a.name}</strong> v{a.version}</td>
-                  <td>{a.artifact_type}</td>
-                  <td className="muted">{a.relative_path}</td>
-                  <td>{a.created_by}</td>
-                  <td><span className={`badge ${a.validation_status}`}>{a.validation_status}</span></td>
+                  <td>
+                    <div><strong>{a.name}</strong> <span className="muted">v{a.version}</span></div>
+                    <div className="muted">{a.relative_path}</div>
+                  </td>
+                  <td title={a.created_by}>{roleLabel(a.created_by)}</td>
+                  <td><span className={`badge ${statusTone(a.validation_status)}`}>{statusLabel(a.validation_status)}</span></td>
                 </tr>
               ))}
-              {data.artifacts.length === 0 && <tr><td colSpan={5} className="muted">No artifacts yet.</td></tr>}
+              {data.artifacts.length === 0 && <tr><td colSpan={3} className="muted">No files yet.</td></tr>}
             </tbody>
           </table>
         </div>

@@ -1,5 +1,6 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "../api";
+import { APPROVAL_STATUS_OPTIONS, gateLabel, roleLabel, statusLabel, statusTone } from "../labels";
 import type { ApprovalItem, ProjectSummary, TaskItem, User } from "../types";
 
 interface Props {
@@ -7,7 +8,6 @@ interface Props {
   onOpenProject: (projectId: string) => void;
 }
 
-const APPROVAL_STATUSES = ["ALL", "PENDING", "APPROVED", "CONSUMED", "REJECTED", "EXPIRED", "REVOKED"] as const;
 const GATES = ["AG01", "AG02", "AG03", "AG04", "AG05", "AG06", "AG07"] as const;
 
 async function sha256Hex(text: string): Promise<string> {
@@ -51,8 +51,8 @@ export function ApprovalsQueue({ user, onOpenProject }: Props) {
       ]);
       setApprovals(aRes.approvals);
       setProjects(pRes.projects);
-    } catch (err) {
-      setError(err instanceof ApiError ? `Failed to load approvals (${err.code})` : "Failed to load approvals.");
+    } catch {
+      setError("Could not load approvals.");
     } finally {
       setLoading(false);
     }
@@ -85,7 +85,7 @@ export function ApprovalsQueue({ user, onOpenProject }: Props) {
       setNotice(msg);
       await refresh();
     } catch (err) {
-      setError(err instanceof ApiError ? `Action failed (${err.code})` : "Action failed.");
+      setError(err instanceof ApiError ? `Could not complete action (${err.code}).` : "Action failed.");
     }
   }
 
@@ -106,16 +106,14 @@ export function ApprovalsQueue({ user, onOpenProject }: Props) {
         target_hash: hash,
       });
       setShowRequestForm(false);
-      setNotice("Approval gate request created.");
+      setNotice("Approval requested.");
       await refresh();
     } catch (err) {
-      setError(err instanceof ApiError ? `Request failed (${err.code})` : "Approval request failed.");
+      setError(err instanceof ApiError ? `Could not submit request (${err.code}).` : "Request failed.");
     } finally {
       setReqSubmitting(false);
     }
   }
-
-  const pendingCount = approvals.filter((a) => a.status === "PENDING").length;
 
   return (
     <div>
@@ -124,19 +122,19 @@ export function ApprovalsQueue({ user, onOpenProject }: Props) {
 
       <div className="kpi-grid">
         <div className="kpi">
-          <div className="kpi-label">Total Shown</div>
+          <div className="kpi-label">Total</div>
           <div className="kpi-val">{approvals.length}</div>
         </div>
         <div className="kpi">
-          <div className="kpi-label">Pending Review</div>
-          <div className="kpi-val">{pendingCount}</div>
+          <div className="kpi-label">Waiting</div>
+          <div className="kpi-val">{approvals.filter((a) => a.status === "PENDING").length}</div>
         </div>
         <div className="kpi">
-          <div className="kpi-label">Approved / Consumed</div>
+          <div className="kpi-label">Approved</div>
           <div className="kpi-val">{approvals.filter((a) => ["APPROVED", "CONSUMED"].includes(a.status)).length}</div>
         </div>
         <div className="kpi">
-          <div className="kpi-label">Rejected / Revoked</div>
+          <div className="kpi-label">Declined / Revoked</div>
           <div className="kpi-val">{approvals.filter((a) => ["REJECTED", "REVOKED"].includes(a.status)).length}</div>
         </div>
       </div>
@@ -144,36 +142,37 @@ export function ApprovalsQueue({ user, onOpenProject }: Props) {
       <div className="card">
         <div className="space-between" style={{ marginBottom: showRequestForm ? 16 : 0 }}>
           <div className="row">
-            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ maxWidth: 180 }}>
-              {APPROVAL_STATUSES.map((s) => (
+            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ maxWidth: 165 }}>
+              <option value="ALL">All statuses</option>
+              {APPROVAL_STATUS_OPTIONS.map((s) => (
                 <option key={s} value={s}>
-                  Status: {s}
+                  {statusLabel(s)}
                 </option>
               ))}
             </select>
-            <select value={projectFilter} onChange={(e) => setProjectFilter(e.target.value)} style={{ maxWidth: 240 }}>
-              <option value="ALL">All Projects</option>
+            <select value={projectFilter} onChange={(e) => setProjectFilter(e.target.value)} style={{ maxWidth: 230 }}>
+              <option value="ALL">All projects</option>
               {projects.map((p) => (
                 <option key={p.project_id} value={p.project_id}>
                   {p.name}
                 </option>
               ))}
             </select>
-            <button className="secondary" onClick={() => void refresh()} disabled={loading}>
+            <button className="secondary small" onClick={() => void refresh()} disabled={loading}>
               Refresh
             </button>
           </div>
           <div className="row">
             {user.is_admin && (
               <button
-                className="secondary"
-                onClick={() => void runAction(() => api.expireApprovals(), "Stale approval sweep completed.")}
+                className="secondary small"
+                onClick={() => void runAction(() => api.expireApprovals(), "Expired items cleared.")}
               >
-                Expire Stale
+                Clear expired
               </button>
             )}
             <button onClick={() => setShowRequestForm((v) => !v)}>
-              {showRequestForm ? "Close Form" : "+ Request Approval"}
+              {showRequestForm ? "Close" : "+ New approval"}
             </button>
           </div>
         </div>
@@ -184,7 +183,7 @@ export function ApprovalsQueue({ user, onOpenProject }: Props) {
               <div className="field">
                 <label>Project *</label>
                 <select value={reqProjectId} onChange={(e) => setReqProjectId(e.target.value)} required>
-                  <option value="">Select project...</option>
+                  <option value="">Choose project...</option>
                   {projects.map((p) => (
                     <option key={p.project_id} value={p.project_id}>
                       {p.name}
@@ -195,10 +194,10 @@ export function ApprovalsQueue({ user, onOpenProject }: Props) {
               <div className="field">
                 <label>Task *</label>
                 <select value={reqTaskId} onChange={(e) => setReqTaskId(e.target.value)} required>
-                  <option value="">Select task...</option>
+                  <option value="">Choose task...</option>
                   {tasks.map((t) => (
                     <option key={t.task_id} value={t.task_id}>
-                      [{t.assigned_role_code}] {t.title} ({t.status})
+                      {t.title} ({statusLabel(t.status)})
                     </option>
                   ))}
                 </select>
@@ -207,21 +206,21 @@ export function ApprovalsQueue({ user, onOpenProject }: Props) {
                 <label>Gate</label>
                 <select value={reqGate} onChange={(e) => setReqGate(e.target.value)}>
                   {GATES.map((g) => (
-                    <option key={g} value={g}>{g}</option>
+                    <option key={g} value={g}>{gateLabel(g)}</option>
                   ))}
                 </select>
               </div>
               <div className="field" style={{ maxWidth: 200 }}>
-                <label>Operation Key</label>
+                <label>What needs review</label>
                 <input value={reqOpKey} onChange={(e) => setReqOpKey(e.target.value)} required />
               </div>
-              <div className="field" style={{ maxWidth: 130 }}>
-                <label>Target Version</label>
+              <div className="field" style={{ maxWidth: 110 }}>
+                <label>Version</label>
                 <input value={reqTargetVersion} onChange={(e) => setReqTargetVersion(e.target.value)} required />
               </div>
             </div>
             <button type="submit" disabled={reqSubmitting || !reqTaskId}>
-              {reqSubmitting ? "Submitting..." : "Submit Approval Request"}
+              {reqSubmitting ? "Submitting..." : "Submit"}
             </button>
           </form>
         )}
@@ -229,16 +228,15 @@ export function ApprovalsQueue({ user, onOpenProject }: Props) {
 
       <div className="card">
         {loading ? (
-          <div className="muted">Loading approvals queue...</div>
+          <div className="muted">Loading approvals...</div>
         ) : (
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>Gate</th>
-                  <th>Project &amp; Task</th>
-                  <th>Operation</th>
-                  <th>Requester / Reviewer</th>
+                  <th>Item</th>
+                  <th>Task &amp; project</th>
+                  <th>People</th>
                   <th>Status</th>
                   <th>Actions</th>
                 </tr>
@@ -246,26 +244,25 @@ export function ApprovalsQueue({ user, onOpenProject }: Props) {
               <tbody>
                 {approvals.map((a) => (
                   <tr key={a.approval_id}>
-                    <td><strong>{a.gate_code}</strong></td>
+                    <td>
+                      <div><strong>{a.operation_key}</strong></div>
+                      <div className="muted" title={a.gate_code}>{gateLabel(a.gate_code)} &middot; v{a.target_version}</div>
+                    </td>
                     <td>
                       <div>{a.task_title || "?"}</div>
                       <div className="muted">
                         <button className="link-btn" onClick={() => onOpenProject(a.project_id)}>
-                          {a.project_name || a.project_id.slice(0, 8)}
+                          {a.project_name || "Project"}
                         </button>
-                        {a.assigned_role_code ? ` ? ${a.assigned_role_code}` : ""}
+                        {a.assigned_role_code ? ` ? ${roleLabel(a.assigned_role_code)}` : ""}
                       </div>
                     </td>
-                    <td>
-                      <div>{a.operation_key}</div>
-                      <div className="muted">v{a.target_version}</div>
-                    </td>
                     <td className="muted">
-                      <div>Req: {a.requested_by_username || "?"}</div>
-                      <div>Rev: {a.reviewer_username || "?"}</div>
+                      <div>From: {a.requested_by_username || "?"}</div>
+                      <div>Reviewer: {a.reviewer_username || "?"}</div>
                     </td>
                     <td>
-                      <span className={`badge ${a.status}`}>{a.status}</span>
+                      <span className={`badge ${statusTone(a.status)}`}>{statusLabel(a.status)}</span>
                       {a.decision_reason && <div className="muted">{a.decision_reason}</div>}
                     </td>
                     <td>
@@ -274,31 +271,31 @@ export function ApprovalsQueue({ user, onOpenProject }: Props) {
                           {a.status === "PENDING" && (
                             <>
                               <button
-                                className="ok"
+                                className="ok small"
                                 onClick={() => {
-                                  const r = window.prompt("Approval reason:", "Approved via Approvals Queue");
-                                  if (r) void runAction(() => api.decideApproval(a.approval_id, "APPROVED", r), "Approval granted.");
+                                  const r = window.prompt("Approval note:", "Approved");
+                                  if (r) void runAction(() => api.decideApproval(a.approval_id, "APPROVED", r), "Approved.");
                                 }}
                               >
                                 Approve
                               </button>
                               <button
-                                className="danger"
+                                className="danger small"
                                 onClick={() => {
-                                  const r = window.prompt("Rejection reason:", "Rejected via Approvals Queue");
-                                  if (r) void runAction(() => api.decideApproval(a.approval_id, "REJECTED", r), "Approval rejected.");
+                                  const r = window.prompt("Reason for declining:", "Needs changes");
+                                  if (r) void runAction(() => api.decideApproval(a.approval_id, "REJECTED", r), "Declined.");
                                 }}
                               >
-                                Reject
+                                Decline
                               </button>
                             </>
                           )}
                           {a.status === "APPROVED" && (
                             <button
-                              className="danger"
+                              className="danger small"
                               onClick={() => {
-                                const r = window.prompt("Revocation reason:", "Revoked before consumption");
-                                if (r) void runAction(() => api.revokeApproval(a.approval_id, r), "Approval revoked.");
+                                const r = window.prompt("Reason for revoking:", "Withdrawn");
+                                if (r) void runAction(() => api.revokeApproval(a.approval_id, r), "Revoked.");
                               }}
                             >
                               Revoke
@@ -311,9 +308,7 @@ export function ApprovalsQueue({ user, onOpenProject }: Props) {
                 ))}
                 {approvals.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="muted">
-                      No approvals match the current filter.
-                    </td>
+                    <td colSpan={5} className="muted">No approvals waiting right now.</td>
                   </tr>
                 )}
               </tbody>
